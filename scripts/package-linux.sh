@@ -16,6 +16,10 @@ if [ ! -x "$built" ]; then
     echo "error: built executable not found: $built" >&2
     exit 1
 fi
+if ! command -v patchelf >/dev/null 2>&1; then
+    echo "error: patchelf is required to make bundled libraries relocatable" >&2
+    exit 1
+fi
 
 mkdir -p "$output/lib"
 output_absolute="$(cd "$output" && pwd -P)"
@@ -54,6 +58,7 @@ while [ "$index" -lt "${#queue[@]}" ]; do
             seen[$name]=1
             cp -L "$resolved" "$output/lib/$name"
             chmod u+w "$output/lib/$name"
+            patchelf --set-rpath '$ORIGIN' "$output/lib/$name"
             queue+=("$resolved")
         fi
     done <<< "$dependencies"

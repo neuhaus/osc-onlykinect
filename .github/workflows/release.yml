@@ -225,6 +225,7 @@ jobs:
       - name: Package untested Linux binary
         run: |
           set -euo pipefail
+          sudo apt-get install -y patchelf
           chmod +x scripts/package-linux.sh
           cmake --install build --prefix "$PWD/dist/oscok-linux-x86_64-UNTESTED"
           ./scripts/package-linux.sh "$PWD/dist/oscok-linux-x86_64-UNTESTED" build/oscok
@@ -290,6 +291,7 @@ jobs:
       - name: Package untested Linux Kinect V1 binary
         run: |
           set -euo pipefail
+          sudo apt-get install -y patchelf
           chmod +x scripts/package-linux.sh
           cmake --install build --prefix "$PWD/dist/oscok-linux-x86_64-UNTESTED-kinectv1"
           ./scripts/package-linux.sh "$PWD/dist/oscok-linux-x86_64-UNTESTED-kinectv1" build/oscok
