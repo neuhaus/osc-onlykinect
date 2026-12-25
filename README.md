@@ -71,6 +71,25 @@ Check the generated OSC messages without sending anything over the network:
 
 With `--print`, standard output is tab-separated: a header row followed by one row per tracked frame. The first columns are `frame`, `person` and `status`. Each selected tracker then has `x`, `y`, `z` position columns in metres; all trackers except `head` also have `rx`, `ry`, `rz` rotation columns in degrees. Values use four decimal places, and cells with no valid pose are empty. When no person is detected, `oscok` writes one row with status `no_person` and stays quiet until a person is tracked again. Diagnostics and periodic counters go to standard error, so `stdout` remains TSV.
 
+## Exit codes and restarting
+
+- `0`: normal completion (for example `--once`) or shutdown by Ctrl+C / `SIGTERM`.
+- `1`: retryable failure, including no Kinect at startup or the Kinect stream stopping unexpectedly.
+- `2`: invalid command-line arguments.
+
+To keep running across a lost Kinect connection until you interrupt it:
+
+```bash
+TARGET=<target-host-or-ip>
+while true; do
+  ./oscok --target "$TARGET"
+  status=$?
+  [ "$status" -eq 1 ] || break
+  echo "oscok exited with $status; retrying..." >&2
+  sleep 2
+done
+```
+
 ## Calibrate
 
 1. Stand 1.5–3 m in front of the Kinect, facing it with your whole body visible, until `oscok` reports a selected person.

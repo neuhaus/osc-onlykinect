@@ -249,6 +249,7 @@ int main(int argc, char** argv) {
     bool reportedNoPerson = false;
     int announcedPerson = -1;
     bool emittedAny = false;
+    bool kinectStreamFailed = false;
     uint64_t lastFrame = 0;
     uint64_t selectedFrames = 0;
     uint64_t messagesEmitted = 0;
@@ -262,7 +263,10 @@ int main(int argc, char** argv) {
     while (!gStopRequested) {
         if (!okTracker_WaitForFrame(tracker, lastFrame, 100)) {
             if (!okTracker_IsRunning(tracker)) {
-                if (!gStopRequested) std::cerr << "error: Kinect stream stopped unexpectedly\n";
+                if (!gStopRequested) {
+                    std::cerr << "error: Kinect stream stopped unexpectedly\n";
+                    kinectStreamFailed = true;
+                }
                 break;
             }
             continue;
@@ -335,6 +339,7 @@ int main(int argc, char** argv) {
     cleanup();
     std::cerr << "Stopped. OSC messages emitted: " << messagesEmitted << ", UDP datagrams sent: " << messagesSent
               << ", send errors: " << sendErrors << '\n';
+    if (kinectStreamFailed) return 1;
     if (options.once && !emittedAny && !gStopRequested) {
         std::cerr << "error: tracking stopped before any OSC message could be emitted\n";
         return 1;
