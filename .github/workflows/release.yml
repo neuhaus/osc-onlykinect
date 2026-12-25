@@ -203,9 +203,13 @@ jobs:
           ref: c9a8074aaf19dad9a2cb9b78751d1f17d5ab45ee
           path: onlykinect-src
 
-      - name: Build OnlyKinect
+      - name: Build OnlyKinect without libfreenect2 OpenCL
         working-directory: onlykinect-src
-        run: ./install_linux.sh --cuda=off --no-udev --no-v1
+        run: |
+          set -euo pipefail
+          sed -i 's/-DENABLE_CUDA="$cuda" -DBUILD_EXAMPLES=OFF/-DENABLE_CUDA="$cuda" -DENABLE_OPENCL=OFF -DBUILD_EXAMPLES=OFF/' install_linux.sh
+          grep -q -- '-DENABLE_OPENCL=OFF' install_linux.sh
+          ./install_linux.sh --cuda=off --no-udev --no-v1
 
       - name: Build and test oscok
         run: |

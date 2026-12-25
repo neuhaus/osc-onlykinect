@@ -78,7 +78,8 @@ while IFS= read -r line; do
     case "$name" in
         libc.so.*|libm.so.*|libmvec.so.*|libpthread.so.*|libdl.so.*|librt.so.*|libresolv.so.*|libutil.so.*|libnsl.so.*|libanl.so.*|ld-linux*|linux-vdso*) ;;
         *)
-            case "$resolved" in
+            canonical="$(readlink -f "$resolved")"
+            case "$canonical" in
                 "$output_absolute/lib/"*) ;;
                 *)
                     echo "error: dependency loaded outside bundle: $resolved" >&2
