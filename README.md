@@ -17,16 +17,16 @@ Download one release archive for your platform and Kinect model from the reposit
 - **Apple Silicon Mac:** the standard `macos-arm64` build targets Kinect V2. The separate `-kinect1` build targets Kinect V1 (*Xbox 360 Kinect*), enabling OnlyKinect's V1 backend and excluding V2. It is built and unit-tested, but has not been tested with Kinect V1 hardware.
 - **Windows x64 and Linux x86-64:** builds are marked `UNTESTED`. They are compiled by CI but have not been tested with a Kinect or VRChat.
 
-Set `ARCHIVE` to the downloaded filename and verify it. On Linux, use `sha256sum --check` instead of `shasum`:
+Set `FILE` to the downloaded filename and verify it. On Linux, use `sha256sum --check` instead of `shasum`:
 
 ```bash
-ARCHIVE="your-downloaded-archive"
-shasum -a 256 -c "$ARCHIVE.sha256"
-gh attestation verify "$ARCHIVE" \
+FILE="your-downloaded-archive"
+shasum -a 256 -c "$FILE.sha256"
+gh attestation verify "$FILE" \
   --repo OWNER/REPO \
   --signer-workflow OWNER/REPO/.github/workflows/release.yml
-xattr -d com.apple.quarantine "$ARCHIVE" 2>/dev/null || true
-tar -xzf "$ARCHIVE"
+xattr -d com.apple.quarantine "$FILE" 2>/dev/null || true
+tar -xzf "$FILE"
 ```
 
 On Windows, verify the hash with `Get-FileHash -Algorithm SHA256` and extract with `Expand-Archive`. `gh attestation verify` also accepts the Windows zip.
