@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 MODEL_URL = (
     "https://storage.googleapis.com/mediapipe-models/pose_landmarker/"
     "pose_landmarker_full/float16/latest/pose_landmarker_full.task"
@@ -42,7 +42,7 @@ DEFAULT_KINECT_LIBRARY = (
 )
 
 # VRChat OSC Tracker slots. Head is always selected as an alignment reference,
-# matching oscok; MediaPipe currently sends head position only.
+# matching oscok. Its yaw is sent to VRChat to resolve tracking-space heading.
 ROLE_SLOTS = {
     "hip": "1",
     "left_foot": "2",
@@ -225,7 +225,8 @@ class MapperOptions:
     yaw_degrees: float = 180.0
     scale: float = 1.0
     min_confidence: float = 0.5
-    distance: float = 2.0
+    hip_height: float = 0.9
+    distance: float = 0.0
     roles: frozenset[str] = frozenset(DEFAULT_ROLES)
 
 
@@ -240,14 +241,16 @@ class TrackerPose:
 def world_landmarks_to_raw(
     world_landmarks: Sequence[object],
     min_confidence: float,
+    hip_height: float,
     distance: float,
 ) -> Dict[int, RawJoint]:
     """Convert MediaPipe world landmarks to the raw oscok coordinate basis.
 
     MediaPipe world coordinates are metric, +x points to the person's left,
-    +y points down, and +z points toward the camera. Kinect/oscok raw joints
-    use +x left, +y up, and +z away from the sensor. Adding the nominal
-    distance places the hip-centred MediaPipe pose at a camera-like range.
+    +y points down, and negative z is closer to the camera. Kinect/oscok raw
+    joints use +x left, +y up, and +z away from the sensor. Convert to that
+    handedness, then place the hip around VRChat standing height instead of
+    leaving the whole body at the tracking origin.
     """
     raw: Dict[int, RawJoint] = {}
     for index, landmark in enumerate(world_landmarks):
@@ -264,7 +267,7 @@ def world_landmarks_to_raw(
         confidence = max(0.0, min(1.0, min(visibility, presence)))
         if confidence < min_confidence:
             continue
-        raw[index] = RawJoint((x, -y, distance + z), confidence)
+        raw[index] = RawJoint((x, hip_height - y, distance + z), confidence)
     return raw
 
 
@@ -325,6 +328,8 @@ def build_skeleton_joints(raw: Dict[int, RawJoint]) -> Dict[str, RawJoint]:
         head = raw.get(NOSE) or raw.get(LEFT_EAR) or raw.get(RIGHT_EAR)
     if head is not None:
         joints["head"] = head
+    if NOSE in raw:
+        joints["nose"] = raw[NOSE]
     return joints
 
 
@@ -503,13 +508,23 @@ class Mapper:
         head = self._world("head")
         if head is None:
             return self._invalid("head")
+        # VRChat uses head rotation solely for yaw alignment. Estimate facial
+        # heading from the nose tip relative to the ear midpoint; retain zero
+        # pitch/roll rather than sending an unreliable position-derived tilt.
+        nose = self._world("nose")
+        if nose is not None:
+            forward = sub(nose, head)
+            if forward[0] * forward[0] + forward[2] * forward[2] > 1e-8:
+                yaw = math.degrees(math.atan2(forward[0], forward[2]))
+                return self._make("head", head, Euler(0.0, yaw, 0.0))
         frame = self.torso if self.has_torso else Frame()
         neck = self._world("neck")
         if neck is not None:
             head_frame = frame_from_up_and_right(sub(head, neck), self._torso_right(), self._torso_forward())
             if head_frame is not None:
                 frame = head_frame
-        return self._make("head", head, euler_from_frame(frame))
+        estimated = euler_from_frame(frame)
+        return self._make("head", head, Euler(0.0, estimated.y, 0.0))
 
 
 def map_raw_joints(joints: Dict[str, RawJoint], options: MapperOptions) -> List[TrackerPose]:
@@ -542,7 +557,7 @@ def map_pose(
 ) -> List[TrackerPose]:
     if not world_landmarks:
         return []
-    raw = world_landmarks_to_raw(world_landmarks, options.min_confidence, options.distance)
+    raw = world_landmarks_to_raw(world_landmarks, options.min_confidence, options.hip_height, options.distance)
     return map_raw_joints(build_skeleton_joints(raw), options)
 
 
@@ -581,8 +596,7 @@ def build_messages(poses: Iterable[TrackerPose]) -> List[Tuple[str, Vec3]]:
         if not pose.valid:
             continue
         messages.append((tracker_address(pose.role, False), pose.position))
-        if pose.role != "head":
-            messages.append((tracker_address(pose.role, True), (pose.rotation.x, pose.rotation.y, pose.rotation.z)))
+        messages.append((tracker_address(pose.role, True), (pose.rotation.x, pose.rotation.y, pose.rotation.z)))
     return messages
 
 
@@ -1002,7 +1016,7 @@ class PosePreview:
     def _pose_lines(self, poses: Sequence[TrackerPose]) -> List[str]:
         lines: List[str] = []
         by_role = {pose.role: pose for pose in poses if pose.valid}
-        for role in ("hip", "chest", "left_elbow", "right_elbow"):
+        for role in ("hip", "chest", "head", "left_elbow", "right_elbow"):
             pose = by_role.get(role)
             if pose is None:
                 lines.append(f"{role:<11} unavailable")
@@ -1146,7 +1160,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--fps", type=int, default=30, help="requested camera frame rate (default 30)")
     parser.add_argument("--mirror", action="store_true", help="mirror camera frames before inference")
     parser.add_argument("--model", default=str(default_model_path()), help="path to pose_landmarker_full.task")
-    parser.add_argument("--camera-distance", type=float, default=2.0, help="nominal hip distance from camera in metres (default 2.0)")
+    parser.add_argument("--hip-height", type=float, default=0.9, help="world height of the MediaPipe hip origin in metres (default 0.9)")
+    parser.add_argument("--camera-distance", type=float, default=0.0, help="optional backward offset of the hip from the VRChat origin in metres (default 0.0)")
     parser.add_argument("--preview", action="store_true", help="show the camera and tracked skeleton in a window (q/Esc quits)")
     parser.add_argument("--print", action="store_true", help="print a TSV header and rows to stdout")
     parser.add_argument("--once", action="store_true", help="exit after the first emitted frame")
@@ -1164,8 +1179,10 @@ def validate_args(args: argparse.Namespace, parser: argparse.ArgumentParser) -> 
         parser.error("--scale must be a positive number")
     if not math.isfinite(args.min_confidence) or not 0.0 <= args.min_confidence <= 1.0:
         parser.error("--min-confidence must be a number from 0 to 1")
-    if not math.isfinite(args.camera_distance) or not args.camera_distance > 0.0:
-        parser.error("--camera-distance must be a positive number")
+    if not math.isfinite(args.hip_height):
+        parser.error("--hip-height must be a finite number")
+    if not math.isfinite(args.camera_distance):
+        parser.error("--camera-distance must be a finite number")
     if args.width < 0 or args.height < 0 or args.fps < 0:
         parser.error("--width, --height, and --fps must not be negative")
     try:
@@ -1176,6 +1193,7 @@ def validate_args(args: argparse.Namespace, parser: argparse.ArgumentParser) -> 
         yaw_degrees=args.yaw,
         scale=args.scale,
         min_confidence=args.min_confidence,
+        hip_height=args.hip_height,
         distance=args.camera_distance,
         roles=roles,
     )

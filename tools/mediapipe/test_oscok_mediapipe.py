@@ -60,6 +60,7 @@ def standing_world(turn_degrees: float = 0.0, facing_away: bool = False) -> list
         landmark.z = -s * x + c * z
         if facing_away:
             landmark.x = -landmark.x
+            landmark.z = -landmark.z
     return landmarks
 
 
@@ -78,28 +79,46 @@ class MappingTests(unittest.TestCase):
         self.assertTrue(near(poses["hip"].rotation.y, 0.0))
         self.assertTrue(near(poses["chest"].rotation.y, 0.0))
         self.assertAlmostEqual(poses["hip"].position[0], 0.0, places=5)
-        self.assertAlmostEqual(poses["hip"].position[1], 0.0, places=5)
-        self.assertAlmostEqual(poses["hip"].position[2], -2.0, places=5)
-        self.assertAlmostEqual(poses["chest"].position[1], 0.4125, places=4)
+        self.assertAlmostEqual(poses["hip"].position[1], 0.9, places=5)
+        self.assertAlmostEqual(poses["hip"].position[2], 0.0, places=5)
+        self.assertAlmostEqual(poses["chest"].position[1], 0.9 + 0.4125, places=4)
         self.assertLess(poses["left_foot"].position[0], 0.0)
         self.assertGreater(poses["right_foot"].position[0], 0.0)
+        self.assertAlmostEqual(poses["left_foot"].position[1], 0.9 - 0.905, places=4)
+        self.assertAlmostEqual(poses["right_foot"].position[1], 0.9 - 0.905, places=4)
         self.assertTrue(near(poses["left_elbow"].rotation.z, 0.0, 0.2))
+        self.assertTrue(near(poses["head"].rotation.y, 0.0))
 
     def test_facing_away_is_recognized(self) -> None:
         poses = self.poses(standing_world(facing_away=True))
         self.assertTrue(near(poses["hip"].rotation.y, 180.0))
         self.assertTrue(near(poses["chest"].rotation.y, 180.0))
+        self.assertTrue(near(poses["head"].rotation.y, 180.0))
 
     def test_turned_torso_rotates_hip_and_chest(self) -> None:
         poses = self.poses(standing_world(turn_degrees=30.0))
         self.assertTrue(near(poses["hip"].rotation.y, 30.0))
         self.assertTrue(near(poses["chest"].rotation.y, 30.0))
+        self.assertTrue(near(poses["head"].rotation.y, 30.0))
 
     def test_scale_applies_to_positions_not_angles(self) -> None:
-        normal = self.poses(standing_world())
-        scaled = self.poses(standing_world(), scale=2.0)
+        normal = self.poses(standing_world(), distance=1.0)
+        scaled = self.poses(standing_world(), distance=1.0, scale=2.0)
         self.assertAlmostEqual(scaled["hip"].position[2], 2.0 * normal["hip"].position[2], places=4)
         self.assertTrue(near(scaled["hip"].rotation.y, normal["hip"].rotation.y))
+
+    def test_forward_joints_have_larger_z_than_hips(self) -> None:
+        landmarks = standing_world()
+        # Closer to the camera means more negative MediaPipe world z.
+        landmarks[om.LEFT_ELBOW].z = -0.20
+        landmarks[om.LEFT_WRIST].z = -0.35
+        landmarks[om.LEFT_KNEE].z = -0.10
+        poses = self.poses(landmarks)
+        hip_z = poses["hip"].position[2]
+        self.assertGreater(poses["left_elbow"].position[2], hip_z)
+        self.assertGreater(poses["left_knee"].position[2], hip_z)
+        # An arm hanging in front of a bent knee is in front in VRChat too.
+        self.assertGreater(poses["left_elbow"].position[2], poses["left_knee"].position[2])
 
     def test_low_confidence_hip_joint_is_rejected(self) -> None:
         landmarks = standing_world()
@@ -107,12 +126,17 @@ class MappingTests(unittest.TestCase):
         poses = self.poses(landmarks)
         self.assertFalse(poses["hip"].valid)
 
-    def test_head_has_position_message_but_no_rotation_message(self) -> None:
+    def test_head_has_position_and_yaw_messages(self) -> None:
         poses = self.poses(standing_world())
-        addresses = [address for address, _values in om.build_messages(poses.values())]
+        messages = om.build_messages(poses.values())
+        addresses = [address for address, _values in messages]
         self.assertIn("/tracking/trackers/head/position", addresses)
-        self.assertNotIn("/tracking/trackers/head/rotation", addresses)
-        self.assertEqual(len(addresses), 17)
+        self.assertIn("/tracking/trackers/head/rotation", addresses)
+        self.assertEqual(len(addresses), 18)
+        head_rotation = next(values for address, values in messages if address == "/tracking/trackers/head/rotation")
+        self.assertAlmostEqual(head_rotation[0], 0.0)
+        self.assertAlmostEqual(head_rotation[1], 0.0)
+        self.assertAlmostEqual(head_rotation[2], 0.0)
 
     def test_roles_default_and_groups(self) -> None:
         self.assertEqual(om.parse_roles(""), frozenset(om.DEFAULT_ROLES))

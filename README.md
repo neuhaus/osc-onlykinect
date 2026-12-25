@@ -104,6 +104,12 @@ tools/mediapipe/oscok-mediapipe --camera kinect --target <vrchat-host-or-ip>
 
 This path loads the patched OnlyKinect library from `build-fixed/dist/onlykinect-preview` and requests `okStream_GetColorFrame` RGB images. Those frames are 512x424 and registered to depth by OnlyKinect. MediaPipe consumes only the RGB image—not Kinect depth, IR, or OnlyKinect's skeleton estimator. `--kinect-library <dylib>` overrides the library path and `--kinect-pipeline auto|cpu|metal` selects the OnlyKinect V2 depth pipeline used while capturing (`auto` picks Metal when built). After a previous run's macOS reset, allow several seconds before opening the Kinect again.
 
+The default tracker set is `hip,feet,head`, matching `oscok`: VRChat reconstructs the arms itself, so movements of your hands and elbows will not be followed closely. To also send MediaPipe's upper-arm (elbow) and other poses, add `--trackers hip,feet,elbows` or `--trackers all`. MediaPipe does not directly track hands. Sending noisy or inaccurate extra trackers can make VRChat's IK worse; try hip and feet first, then add elbows/knees/chest as needed. For example:
+
+```bash
+tools/mediapipe/oscok-mediapipe-preview --camera kinect --target <vrchat-host-or-ip> --trackers hip,feet,elbows
+```
+
 To send without a window, or print TSV instead:
 
 ```bash
@@ -113,7 +119,7 @@ tools/mediapipe/oscok-mediapipe --print --once
 
 It supports `--trackers`, `--yaw`, `--scale`, `--min-confidence`, `--port`, and `--once`. Additional options are `--camera <index-or-video|kinect>`, `--mirror`, `--model <path>`, `--width`, `--height`, and `--fps`. The default camera is index `0`, and the default minimum landmark visibility/presence is `0.5`.
 
-MediaPipe returns RGB-derived metric world landmarks, not depth-camera frames. Only one person is tracked. Positions are expressed relative to the hip centre at a nominal `--camera-distance 2.0` metres. Chest position and foot positions are approximated from shoulders and heel/foot-index landmarks; head position uses the ear midpoint (falling back to the nose) and sends position only. As with `oscok`, rotations are inferred from joint positions, so shoulder/pelvis twist is limited by what MediaPipe estimates. On macOS, allow Camera access for the terminal application running Python.
+MediaPipe returns RGB-derived metric world landmarks, not depth-camera frames. Only one person is tracked. MediaPipe's hip is the origin of its world coordinates, so the bridge places it at standing height `--hip-height 0.9` metres with a small default `--camera-distance 0.0` offset. Joints closer to the camera map toward VRChat's forward +z direction. If your avatar is taller/shorter or calibrated around a different origin, adjust `--hip-height` and `--camera-distance`, then recalibrate FBT. Chest position and foot positions are approximated from shoulders and heel/foot-index landmarks. Head position uses the ear midpoint (falling back to the nose). Its yaw is estimated from the nose relative to the ears, or the torso when unavailable, and sent with zero pitch/roll as a yaw-alignment reference for VRChat. As with `oscok`, rotations are inferred from joint positions, so shoulder/pelvis twist is limited by what MediaPipe estimates. On macOS, allow Camera access for the terminal application running Python.
 
 ## Exit codes and restarting
 
