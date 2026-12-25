@@ -169,9 +169,9 @@ class MappingTests(unittest.TestCase):
             om.format_tracked_row(1, 1, list(poses.values()), options.roles),
             om.format_no_person_row(2, options.roles),
         ]
-        self.assertTrue(all(len(row.split("\t")) == 54 for row in rows))
+        self.assertTrue(all(len(row.split("\t")) == 57 for row in rows))
         selected = om.MapperOptions().roles
-        self.assertTrue(all(len(row.split("\t")) == 24 for row in (om.tabular_header(selected), om.format_no_person_row(1, selected))))
+        self.assertTrue(all(len(row.split("\t")) == 27 for row in (om.tabular_header(selected), om.format_no_person_row(1, selected))))
 
 
 class DepthFusionTests(unittest.TestCase):

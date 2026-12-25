@@ -69,7 +69,7 @@ Check the generated OSC messages without sending anything over the network:
 ./oscok --print --once
 ```
 
-With `--print`, standard output is tab-separated: a header row followed by one row per tracked frame. The first columns are `frame`, `person` and `status`. Each selected tracker then has `x`, `y`, `z` position columns in metres; all trackers except `head` also have `rx`, `ry`, `rz` rotation columns in degrees. Values use four decimal places, and cells with no valid pose are empty. When no person is detected, `oscok` writes one row with status `no_person` and stays quiet until a person is tracked again. Diagnostics and periodic counters go to standard error, so `stdout` remains TSV.
+With `--print`, standard output is tab-separated: a header row followed by one row per tracked frame. The first columns are `frame`, `person` and `status`. Each selected tracker then has `x`, `y`, `z` position columns in metres and `rx`, `ry`, `rz` rotation columns in degrees (MediaPipe head rotation is yaw-only). Values use four decimal places, and cells with no valid pose are empty. When no person is detected, `oscok` writes one row with status `no_person` and stays quiet until a person is tracked again. Diagnostics and periodic counters go to standard error, so `stdout` remains TSV.
 
 ## MediaPipe Pose webcam backend (experimental)
 

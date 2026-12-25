@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 
-VERSION = "0.4.0"
+VERSION = "0.4.1"
 MODEL_URL = (
     "https://storage.googleapis.com/mediapipe-models/pose_landmarker/"
     "pose_landmarker_full/float16/latest/pose_landmarker_full.task"
@@ -773,8 +773,7 @@ def tabular_header(roles: frozenset[str]) -> str:
         if role not in roles:
             continue
         columns.extend((f"{role}_x", f"{role}_y", f"{role}_z"))
-        if role != "head":
-            columns.extend((f"{role}_rx", f"{role}_ry", f"{role}_rz"))
+        columns.extend((f"{role}_rx", f"{role}_ry", f"{role}_rz"))
     return "\t".join(columns)
 
 
@@ -786,11 +785,10 @@ def format_tracked_row(frame_number: int, person_id: int, poses: Sequence[Tracke
             continue
         pose = by_role.get(role)
         if pose is None or not pose.valid:
-            columns.extend([""] * (3 if role == "head" else 6))
+            columns.extend([""] * 6)
             continue
         columns.extend(_format_float(value) for value in pose.position)
-        if role != "head":
-            columns.extend(_format_float(value) for value in (pose.rotation.x, pose.rotation.y, pose.rotation.z))
+        columns.extend(_format_float(value) for value in (pose.rotation.x, pose.rotation.y, pose.rotation.z))
     return "\t".join(columns)
 
 
@@ -798,7 +796,7 @@ def format_no_person_row(frame_number: int, roles: frozenset[str]) -> str:
     columns = [str(frame_number), "", "no_person"]
     for role in ROLE_ORDER:
         if role in roles:
-            columns.extend([""] * (3 if role == "head" else 6))
+            columns.extend([""] * 6)
     return "\t".join(columns)
 
 
