@@ -14,7 +14,7 @@ You've come to the right place!
 
 Download one release archive for your platform and Kinect model from the repository's **Releases** page, plus its matching `.sha256` file, into the same directory.
 
-- **Apple Silicon Mac:** the standard `macos-arm64` build targets Kinect V2. The separate `-kinectv1` build targets Kinect V1 (*Xbox 360 Kinect*), enabling OnlyKinect's V1 backend and excluding V2.
+- **Apple Silicon Mac:** the standard `macos-arm64` build targets Kinect V2. The separate `UNTESTED-kinectv1` build targets Kinect V1 (*Xbox 360 Kinect*), enabling OnlyKinect's V1 backend and excluding V2.
 - **Linux x86-64:** the standard `UNTESTED` build targets Kinect V2. The separate `UNTESTED-kinectv1` build targets Kinect V1 only.
 - **Windows x64:** the single `UNTESTED` build includes both Kinect V1 and V2 backends.
 

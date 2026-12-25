@@ -90,7 +90,7 @@ jobs:
           --clobber
           --repo "$GITHUB_REPOSITORY"
 
-  macos-arm64-kinectv1:
+  macos-arm64-kinectv1-untested:
     runs-on: macos-26
     steps:
       - name: Check out osc-onlykinect
@@ -157,24 +157,24 @@ jobs:
         run: |
           set -euo pipefail
           chmod +x scripts/package-macos.sh
-          ./scripts/package-macos.sh build/oscok dist/oscok-macos-arm64-kinectv1
-          ./dist/oscok-macos-arm64-kinectv1/oscok --help
-          tar -C dist -czf dist/oscok-macos-arm64-kinectv1.tar.gz oscok-macos-arm64-kinectv1
-          (cd dist && shasum -a 256 oscok-macos-arm64-kinectv1.tar.gz > oscok-macos-arm64-kinectv1.tar.gz.sha256)
-          cat dist/oscok-macos-arm64-kinectv1.tar.gz.sha256
+          ./scripts/package-macos.sh build/oscok dist/oscok-macos-arm64-UNTESTED-kinectv1
+          ./dist/oscok-macos-arm64-UNTESTED-kinectv1/oscok --help
+          tar -C dist -czf dist/oscok-macos-arm64-UNTESTED-kinectv1.tar.gz oscok-macos-arm64-UNTESTED-kinectv1
+          (cd dist && shasum -a 256 oscok-macos-arm64-UNTESTED-kinectv1.tar.gz > oscok-macos-arm64-UNTESTED-kinectv1.tar.gz.sha256)
+          cat dist/oscok-macos-arm64-UNTESTED-kinectv1.tar.gz.sha256
 
       - name: Attest Kinect V1 artifact provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: dist/oscok-macos-arm64-kinectv1.tar.gz
+          subject-path: dist/oscok-macos-arm64-UNTESTED-kinectv1.tar.gz
 
       - name: Upload Kinect V1 artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: oscok-macos-arm64-kinectv1
+          name: oscok-macos-arm64-UNTESTED-kinectv1
           path: |
-            dist/oscok-macos-arm64-kinectv1.tar.gz
-            dist/oscok-macos-arm64-kinectv1.tar.gz.sha256
+            dist/oscok-macos-arm64-UNTESTED-kinectv1.tar.gz
+            dist/oscok-macos-arm64-UNTESTED-kinectv1.tar.gz.sha256
           if-no-files-found: error
 
       - name: Attach Kinect V1 binary to GitHub release
@@ -184,8 +184,8 @@ jobs:
           TAG: ${{ github.event.release.tag_name }}
         run: >
           gh release upload "$TAG"
-          dist/oscok-macos-arm64-kinectv1.tar.gz
-          dist/oscok-macos-arm64-kinectv1.tar.gz.sha256
+          dist/oscok-macos-arm64-UNTESTED-kinectv1.tar.gz
+          dist/oscok-macos-arm64-UNTESTED-kinectv1.tar.gz.sha256
           --clobber
           --repo "$GITHUB_REPOSITORY"
 

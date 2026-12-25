@@ -32,7 +32,7 @@ Run the locally built binary with the same commands as the release binary, for e
 
 Publishing a GitHub release runs the **Release** workflow. On Apple Silicon it builds against pinned OnlyKinect Metal support, tests `oscok`, bundles its runtime libraries, and attaches `oscok-macos-arm64.tar.gz`, its SHA-256 file and a signed build-provenance attestation.
 
-A separate `macos-arm64-kinectv1` job builds libfreenect v0.7.5 and OnlyKinect with `ONLYKINECT_ENABLE_V1=ON` and `ONLYKINECT_ENABLE_V2=OFF`, then attaches `oscok-macos-arm64-kinectv1.tar.gz`, its checksum and provenance attestation. Its compile, unit tests and bundled executable have passed locally, but it has not been tested with Kinect V1 hardware.
+A separate `macos-arm64-kinectv1-untested` job builds libfreenect v0.7.5 and OnlyKinect with `ONLYKINECT_ENABLE_V1=ON` and `ONLYKINECT_ENABLE_V2=OFF`, then attaches `oscok-macos-arm64-UNTESTED-kinectv1.tar.gz`, its checksum and provenance attestation. Its compile, unit tests and bundled executable have passed locally, but it has not been tested with Kinect V1 hardware.
 
 The workflow also builds experimental, untested assets for Linux x86-64 and Windows x64 using OnlyKinect's platform installers, including runtime libraries where applicable. These jobs are build smoke tests only and have not been exercised with Kinect hardware or VRChat:
 

@@ -31,6 +31,7 @@ while [ "$index" -lt "${#queue[@]}" ]; do
         exit 1
     fi
     while IFS= read -r line; do
+        line="${line#"${line%%[![:space:]]*}"}"
         [ -n "$line" ] || continue
         case "$line" in
             *"not found"*)
@@ -65,6 +66,7 @@ if grep -q 'not found' <<< "$dependencies"; then
     exit 1
 fi
 while IFS= read -r line; do
+    line="${line#"${line%%[![:space:]]*}"}"
     [ -n "$line" ] || continue
     if [[ "$line" == *" => "* ]]; then
         resolved="${line#* => }"
