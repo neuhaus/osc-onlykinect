@@ -89,3 +89,140 @@ jobs:
           dist/oscok-macos-arm64.tar.gz.sha256
           --clobber
           --repo "$GITHUB_REPOSITORY"
+
+  linux-x86_64-untested:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Check out osc-onlykinect
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Check out OnlyKinect
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: neuhaus/OnlyKinect
+          ref: c9a8074aaf19dad9a2cb9b78751d1f17d5ab45ee
+          path: onlykinect-src
+
+      - name: Build OnlyKinect
+        working-directory: onlykinect-src
+        run: ./install_linux.sh --cuda=off --no-udev --no-v1
+
+      - name: Build and test oscok
+        run: |
+          set -euo pipefail
+          cmake --install onlykinect-src/build/linux --prefix "$RUNNER_TEMP/onlykinect-prefix"
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DONLYKINECT_PREFIX="$RUNNER_TEMP/onlykinect-prefix" \
+            -DCMAKE_INSTALL_RPATH='$ORIGIN/../lib'
+          cmake --build build --parallel
+          ctest --test-dir build --output-on-failure
+
+      - name: Package untested Linux binary
+        run: |
+          set -euo pipefail
+          chmod +x scripts/package-linux.sh
+          cmake --install build --prefix "$PWD/dist/oscok-linux-x86_64-UNTESTED"
+          ./scripts/package-linux.sh "$PWD/dist/oscok-linux-x86_64-UNTESTED" build/oscok
+          tar -C dist -czf dist/oscok-linux-x86_64-UNTESTED.tar.gz oscok-linux-x86_64-UNTESTED
+          (cd dist && sha256sum oscok-linux-x86_64-UNTESTED.tar.gz > oscok-linux-x86_64-UNTESTED.tar.gz.sha256)
+          cat dist/oscok-linux-x86_64-UNTESTED.tar.gz.sha256
+
+      - name: Attest Linux artifact provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/oscok-linux-x86_64-UNTESTED.tar.gz
+
+      - name: Upload untested Linux artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: oscok-linux-x86_64-UNTESTED
+          path: |
+            dist/oscok-linux-x86_64-UNTESTED.tar.gz
+            dist/oscok-linux-x86_64-UNTESTED.tar.gz.sha256
+          if-no-files-found: error
+
+      - name: Attach untested Linux binary to GitHub release
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: >
+          gh release upload "$TAG"
+          dist/oscok-linux-x86_64-UNTESTED.tar.gz
+          dist/oscok-linux-x86_64-UNTESTED.tar.gz.sha256
+          --clobber
+          --repo "$GITHUB_REPOSITORY"
+
+  windows-x64-untested:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - name: Check out osc-onlykinect
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Check out OnlyKinect
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: neuhaus/OnlyKinect
+          ref: c9a8074aaf19dad9a2cb9b78751d1f17d5ab45ee
+          path: onlykinect-src
+
+      - name: Build OnlyKinect and oscok
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & .\onlykinect-src\install_windows.ps1 -Cuda Off -NoV1 -NoPackages
+          if (-not (Test-Path 'onlykinect-src\build\windows\onlykinect.dll')) {
+            throw 'OnlyKinect installer did not produce onlykinect.dll'
+          }
+          $prefix = Join-Path $env:RUNNER_TEMP 'onlykinect-prefix'
+          cmake --install onlykinect-src\build\windows --prefix $prefix
+          if ($LASTEXITCODE -ne 0) { throw 'OnlyKinect install failed' }
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release "-DONLYKINECT_PREFIX=$prefix"
+          if ($LASTEXITCODE -ne 0) { throw 'oscok configure failed' }
+          cmake --build build --parallel
+          if ($LASTEXITCODE -ne 0) { throw 'oscok build failed' }
+          ctest --test-dir build --output-on-failure
+          if ($LASTEXITCODE -ne 0) { throw 'oscok tests failed' }
+
+      - name: Package untested Windows binary
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dist = 'dist\oscok-windows-x64-UNTESTED'
+          New-Item -ItemType Directory -Force -Path $dist | Out-Null
+          Copy-Item -Path 'build\oscok.exe' -Destination $dist
+          Copy-Item -Path 'onlykinect-src\dist\windows-x64\*.dll' -Destination $dist
+          & "$dist\oscok.exe" --help
+          if ($LASTEXITCODE -ne 0) { throw 'Packaged oscok.exe failed to start' }
+          $archive = 'dist\oscok-windows-x64-UNTESTED.zip'
+          Compress-Archive -Path $dist -DestinationPath $archive -Force
+          $hash = (Get-FileHash -Path $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+          Set-Content -Path "$archive.sha256" -Value "$hash  oscok-windows-x64-UNTESTED.zip" -Encoding ascii
+          Get-Content "$archive.sha256"
+
+      - name: Attest Windows artifact provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/oscok-windows-x64-UNTESTED.zip
+
+      - name: Upload untested Windows artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: oscok-windows-x64-UNTESTED
+          path: |
+            dist/oscok-windows-x64-UNTESTED.zip
+            dist/oscok-windows-x64-UNTESTED.zip.sha256
+          if-no-files-found: error
+
+      - name: Attach untested Windows binary to GitHub release
+        if: github.event_name == 'release'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          gh release upload $env:TAG dist\oscok-windows-x64-UNTESTED.zip dist\oscok-windows-x64-UNTESTED.zip.sha256 --clobber --repo $env:GITHUB_REPOSITORY
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

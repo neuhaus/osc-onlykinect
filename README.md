@@ -33,6 +33,8 @@ tar -xzf oscok-macos-arm64.tar.gz
 
 The archive contains `oscok` and the libraries it needs. Keep them together in the extracted directory.
 
+Experimental `oscok-windows-x64-UNTESTED.zip` and `oscok-linux-x86_64-UNTESTED.tar.gz` builds may also be available on the Releases page. They are compiled by CI but have not been tested with a Kinect or VRChat.
+
 ## Configure VRChat on Quest 3
 
 1. Connect the Quest and this Mac to the same local network.

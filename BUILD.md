@@ -30,6 +30,8 @@ Run the locally built binary with the same commands as the release binary, for e
 
 ## Releases
 
-Publishing a GitHub release runs the **Release** workflow on an Apple Silicon runner. It builds against pinned OnlyKinect Metal support, tests `oscok`, bundles its runtime libraries, and attaches `oscok-macos-arm64.tar.gz`, its SHA-256 file and a signed build-provenance attestation. Running the workflow manually uploads the archive as a workflow artifact without attaching it to a release.
+Publishing a GitHub release runs the **Release** workflow. On Apple Silicon it builds against pinned OnlyKinect Metal support, tests `oscok`, bundles its runtime libraries, and attaches `oscok-macos-arm64.tar.gz`, its SHA-256 file and a signed build-provenance attestation.
+
+The workflow also builds experimental, untested assets on Linux x86-64 and Windows x64 using OnlyKinect's platform installers. They are named `oscok-linux-x86_64-UNTESTED.tar.gz` and `oscok-windows-x64-UNTESTED.zip`, and include runtime libraries where applicable. These jobs are build smoke tests only; neither has been exercised with Kinect hardware or VRChat. Running the workflow manually uploads all archives as workflow artifacts without attaching them to a release.
 
 The attestation identifies the repository, tagged commit and workflow that built the archive. It is build provenance, not a guarantee that another macOS or Homebrew version will reproduce the same bytes.
