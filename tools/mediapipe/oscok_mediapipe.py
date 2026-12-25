@@ -33,6 +33,13 @@ DEFAULT_MODEL = (
     / "models"
     / "pose_landmarker_full.task"
 )
+DEFAULT_KINECT_LIBRARY = (
+    Path(__file__).resolve().parents[2]
+    / "build-fixed"
+    / "dist"
+    / "onlykinect-preview"
+    / "libonlykinect.2.1.4.dylib"
+)
 
 # VRChat OSC Tracker slots. Head is always selected as an alignment reference,
 # matching oscok; MediaPipe currently sends head position only.
@@ -669,6 +676,155 @@ def format_no_person_row(frame_number: int, roles: frozenset[str]) -> str:
     return "\t".join(columns)
 
 
+class OnlyKinectColorSource:
+    """Pull depth-aligned RGB frames from the bundled OnlyKinect C library."""
+
+    def __init__(self, library_path: str, pipeline: str) -> None:
+        import ctypes
+
+        self.ctypes = ctypes
+        path = Path(library_path).expanduser()
+        if not path.is_file():
+            raise RuntimeError(f"OnlyKinect library not found: {path}")
+        # libfreenect2 logs to the process stdout by default; keep TSV clean.
+        os.environ.setdefault("LIBFREENECT2_LOGGER_LEVEL", "none")
+        self.lib = ctypes.CDLL(str(path))
+        pointer = ctypes.c_void_p
+        int32 = ctypes.c_int32
+        uint64 = ctypes.c_uint64
+
+        class OkDeviceInfo(ctypes.Structure):
+            _fields_ = [
+                ("sensor", int32), ("id", int32), ("connected", int32), ("inUse", int32),
+                ("serial", ctypes.c_char * 64),
+            ]
+
+        class OkFrameInfo(ctypes.Structure):
+            _fields_ = [
+                ("width", int32), ("height", int32), ("offsetX", int32), ("offsetY", int32),
+                ("fullWidth", int32), ("fullHeight", int32), ("channels", int32),
+                ("sensor", int32), ("frameNumber", uint64),
+            ]
+
+        self.OkDeviceInfo = OkDeviceInfo
+        self.OkFrameInfo = OkFrameInfo
+        self._set_signature("okLibrary_GetVersion", ctypes.c_char_p, [])
+        self._set_signature("okLibrary_GetCapabilities", ctypes.c_uint, [])
+        self._set_signature("okLibrary_GetLastError", ctypes.c_char_p, [])
+        self._set_signature("okDeviceList_Create", ctypes.c_int, [ctypes.POINTER(pointer)])
+        self._set_signature("okDeviceList_Destroy", None, [pointer])
+        self._set_signature("okDeviceList_Detect", ctypes.c_int, [pointer])
+        self._set_signature("okDeviceList_GetDevice", pointer, [pointer, ctypes.c_int])
+        self._set_signature("okDevice_GetInfo", ctypes.c_int, [pointer, ctypes.POINTER(OkDeviceInfo)])
+        self._set_signature("okDevice_SetDepthPipeline", ctypes.c_int, [pointer, ctypes.c_int])
+        self._set_signature("okStream_CreateForDevice", ctypes.c_int, [pointer, ctypes.POINTER(pointer)])
+        self._set_signature("okStream_SetUseColor", ctypes.c_int, [pointer, ctypes.c_int])
+        self._set_signature("okStream_Start", ctypes.c_int, [pointer])
+        self._set_signature("okStream_Stop", ctypes.c_int, [pointer])
+        self._set_signature("okStream_IsStreaming", ctypes.c_int, [pointer])
+        self._set_signature("okStream_Destroy", None, [pointer])
+        self._set_signature("okStream_GetFrameCount", ctypes.c_uint64, [pointer])
+        self._set_signature("okStream_WaitForFrame", ctypes.c_int, [pointer, ctypes.c_uint64, ctypes.c_int])
+        self._set_signature(
+            "okStream_GetColorFrame", ctypes.c_int,
+            [pointer, ctypes.c_int, ctypes.POINTER(ctypes.c_uint8), ctypes.c_int, ctypes.POINTER(OkFrameInfo)],
+        )
+
+        self.devices = pointer()
+        self.device = pointer()
+        self.stream = pointer()
+        self.last_count = 0
+        self.serial = ""
+        try:
+            self._check("okDeviceList_Create", self.lib.okDeviceList_Create(ctypes.byref(self.devices)))
+            detected = self.lib.okDeviceList_Detect(self.devices)
+            if detected <= 0:
+                detail = self.last_error()
+                raise RuntimeError("no Kinect found" + (f": {detail}" if detail else ""))
+            self.device = self.lib.okDeviceList_GetDevice(self.devices, 0)
+            if not self.device:
+                raise RuntimeError("could not access the Kinect")
+            info = OkDeviceInfo()
+            self._check("okDevice_GetInfo", self.lib.okDevice_GetInfo(self.device, ctypes.byref(info)))
+            self.serial = info.serial.decode("utf-8", "replace")
+            pipelines = {"auto": 0, "cpu": 1, "metal": 5}
+            self._check("okDevice_SetDepthPipeline", self.lib.okDevice_SetDepthPipeline(self.device, pipelines[pipeline]))
+            self._check("okStream_CreateForDevice", self.lib.okStream_CreateForDevice(self.device, ctypes.byref(self.stream)))
+            self._check("okStream_SetUseColor", self.lib.okStream_SetUseColor(self.stream, 1))
+            self._check("okStream_Start", self.lib.okStream_Start(self.stream))
+            if self.lib.okStream_IsStreaming(self.stream) != 1:
+                raise RuntimeError("the Kinect stream did not start")
+        except Exception as exc:
+            self.close()
+            if isinstance(exc, RuntimeError):
+                raise
+            raise RuntimeError(f"could not start Kinect color stream: {exc}") from exc
+
+    def _set_signature(self, name: str, restype, argtypes: list) -> None:
+        function = getattr(self.lib, name)
+        function.restype = restype
+        function.argtypes = argtypes
+
+    def last_error(self) -> str:
+        try:
+            raw = self.lib.okLibrary_GetLastError()
+            return raw.decode("utf-8", "replace") if raw else ""
+        except Exception:
+            return ""
+
+    def _check(self, operation: str, result: int) -> None:
+        if result != 0:
+            detail = self.last_error()
+            raise RuntimeError(f"{operation} failed ({result})" + (f": {detail}" if detail else ""))
+
+    def _read_color(self) -> Optional[object]:
+        import numpy as np
+
+        info = self.OkFrameInfo()
+        # A null buffer with zero capacity queries the dimensions and returns
+        # OK_ERR_BUFFER_TOO_SMALL (-6) once the getter has filled OkFrameInfo.
+        result = self.lib.okStream_GetColorFrame(self.stream, 3, None, 0, self.ctypes.byref(info))
+        if result != -6 or info.width <= 0 or info.height <= 0:
+            return None
+        size = int(info.width) * int(info.height) * 3
+        buffer = (self.ctypes.c_uint8 * size)()
+        result = self.lib.okStream_GetColorFrame(self.stream, 3, buffer, size, self.ctypes.byref(info))
+        if result != 0:
+            return None
+        return np.frombuffer(bytes(buffer), dtype=np.uint8).reshape(int(info.height), int(info.width), 3)
+
+    def read_rgb(self) -> Optional[object]:
+        deadline = time.monotonic() + 2.0
+        while time.monotonic() < deadline:
+            if self.lib.okStream_WaitForFrame(self.stream, self.last_count, 100) == 1:
+                self.last_count = int(self.lib.okStream_GetFrameCount(self.stream))
+                rgb = self._read_color()
+                if rgb is not None:
+                    return rgb
+                continue
+            if self.lib.okStream_IsStreaming(self.stream) != 1:
+                return None
+        return None
+
+    def close(self) -> None:
+        lib = getattr(self, "lib", None)
+        if lib is None:
+            return
+        if getattr(self, "stream", None):
+            try:
+                lib.okStream_Stop(self.stream)
+                lib.okStream_Destroy(self.stream)
+            except Exception:
+                pass
+            self.stream = self.ctypes.c_void_p()
+        if getattr(self, "devices", None):
+            try:
+                lib.okDeviceList_Destroy(self.devices)
+            except Exception:
+                pass
+            self.devices = self.ctypes.c_void_p()
+
+
 class MediaPipeCamera:
     """Lazy wrapper around OpenCV and MediaPipe Tasks Pose Landmarker."""
 
@@ -683,6 +839,8 @@ class MediaPipeCamera:
         detection_confidence: float,
         tracking_confidence: float,
         presence_confidence: float,
+        kinect_library: Optional[str] = None,
+        kinect_pipeline: str = "auto",
     ) -> None:
         try:
             import cv2
@@ -691,26 +849,37 @@ class MediaPipeCamera:
             raise RuntimeError(
                 "MediaPipe and OpenCV are required; run tools/mediapipe/setup.sh with Homebrew Python"
             ) from exc
-        if not Path(model_path).is_file():
-            raise RuntimeError(f"MediaPipe pose model not found: {model_path}")
         self.cv2 = cv2
         self.mp = mp
         self.mirror = mirror
-        camera_value: object = int(camera) if camera.isdigit() else camera
-        self.capture = cv2.VideoCapture(camera_value)
-        if not self.capture.isOpened():
-            self.capture.release()
-            raise RuntimeError(
-                f"cannot open camera '{camera}'; on macOS allow Camera access for your terminal, "
-                "or pass a working --camera index/path"
-            )
-        if width > 0:
-            self.capture.set(cv2.CAP_PROP_FRAME_WIDTH, width)
-        if height > 0:
-            self.capture.set(cv2.CAP_PROP_FRAME_HEIGHT, height)
-        if fps > 0:
-            self.capture.set(cv2.CAP_PROP_FPS, fps)
-        self.actual_fps = float(self.capture.get(cv2.CAP_PROP_FPS) or 0.0)
+        self.capture = None
+        self.kinect_source: Optional[OnlyKinectColorSource] = None
+        if camera.lower() in ("kinect", "onlykinect", "kinect2", "kinectv2"):
+            if not kinect_library:
+                raise RuntimeError("--kinect-library is required for --camera kinect")
+            try:
+                self.kinect_source = OnlyKinectColorSource(kinect_library, kinect_pipeline)
+            except Exception as exc:
+                raise RuntimeError(f"cannot open Kinect camera: {exc}") from exc
+        else:
+            camera_value: object = int(camera) if camera.isdigit() else camera
+            self.capture = cv2.VideoCapture(camera_value)
+            if not self.capture.isOpened():
+                self.capture.release()
+                raise RuntimeError(
+                    f"cannot open camera '{camera}'; on macOS allow Camera access for your terminal, "
+                    "or pass '--camera kinect' for the Kinect RGB stream or a working camera index/path"
+                )
+            if width > 0:
+                self.capture.set(cv2.CAP_PROP_FRAME_WIDTH, width)
+            if height > 0:
+                self.capture.set(cv2.CAP_PROP_FRAME_HEIGHT, height)
+            if fps > 0:
+                self.capture.set(cv2.CAP_PROP_FPS, fps)
+            self.actual_fps = float(self.capture.get(cv2.CAP_PROP_FPS) or 0.0)
+        if not Path(model_path).is_file():
+            self.close()
+            raise RuntimeError(f"MediaPipe pose model not found: {model_path}")
         self.last_timestamp_ms = -1
         self.last_bgr = None
         self.last_normalized: List[object] = []
@@ -726,18 +895,27 @@ class MediaPipeCamera:
         try:
             self.landmarker = mp.tasks.vision.PoseLandmarker.create_from_options(options)
         except Exception:
-            self.capture.release()
+            self.close()
             raise
 
     def read_world_landmarks(self) -> Tuple[bool, Optional[List[object]]]:
         """Return (frame_ok, world landmarks for the best pose or None)."""
-        ok, bgr = self.capture.read()
-        if not ok or bgr is None:
-            return False, None
-        if self.mirror:
-            bgr = self.cv2.flip(bgr, 1)
-        self.last_bgr = bgr
-        rgb = self.cv2.cvtColor(bgr, self.cv2.COLOR_BGR2RGB)
+        if self.kinect_source is not None:
+            rgb = self.kinect_source.read_rgb()
+            if rgb is None:
+                return False, None
+            if self.mirror:
+                rgb = self.cv2.flip(rgb, 1)
+            bgr = self.cv2.cvtColor(rgb, self.cv2.COLOR_RGB2BGR)
+            self.last_bgr = bgr
+        else:
+            ok, bgr = self.capture.read()
+            if not ok or bgr is None:
+                return False, None
+            if self.mirror:
+                bgr = self.cv2.flip(bgr, 1)
+            self.last_bgr = bgr
+            rgb = self.cv2.cvtColor(bgr, self.cv2.COLOR_BGR2RGB)
         image = self.mp.Image(image_format=self.mp.ImageFormat.SRGB, data=rgb)
         timestamp = int(time.monotonic() * 1000.0)
         if timestamp <= self.last_timestamp_ms:
@@ -754,8 +932,12 @@ class MediaPipeCamera:
         if self.landmarker is not None:
             self.landmarker.close()
             self.landmarker = None
+        if getattr(self, "kinect_source", None) is not None:
+            self.kinect_source.close()
+            self.kinect_source = None
         if getattr(self, "capture", None) is not None:
             self.capture.release()
+            self.capture = None
 
 
 def default_model_path() -> Path:
@@ -952,7 +1134,13 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--yaw", type=float, default=180.0, help="constant sender yaw in degrees (default 180)")
     parser.add_argument("--scale", type=float, default=1.0, help="position scale (default 1.0)")
     parser.add_argument("--min-confidence", type=float, default=0.5, help="minimum landmark visibility/presence, 0..1 (default 0.5)")
-    parser.add_argument("--camera", default="0", help="OpenCV camera index or video path (default 0)")
+    parser.add_argument("--camera", default="0", help="camera index/video path, or 'kinect' for the Kinect V2 RGB stream (default 0)")
+    parser.add_argument(
+        "--kinect-library",
+        default=os.environ.get("OSCOK_ONLYKINECT_LIBRARY", str(DEFAULT_KINECT_LIBRARY)),
+        help="patched libonlykinect dylib used with --camera kinect",
+    )
+    parser.add_argument("--kinect-pipeline", choices=("auto", "cpu", "metal"), default="auto", help="OnlyKinect depth pipeline used to capture aligned RGB (default auto)")
     parser.add_argument("--width", type=int, default=640, help="requested camera width (default 640)")
     parser.add_argument("--height", type=int, default=480, help="requested camera height (default 480)")
     parser.add_argument("--fps", type=int, default=30, help="requested camera frame rate (default 30)")
@@ -1040,6 +1228,8 @@ def run(argv: Optional[Sequence[str]] = None, camera_factory=None) -> int:
                 detection_confidence=options.min_confidence,
                 tracking_confidence=0.5,
                 presence_confidence=options.min_confidence,
+                kinect_library=args.kinect_library,
+                kinect_pipeline=args.kinect_pipeline,
             )
         except Exception as exc:
             print(f"error: {exc}", file=sys.stderr)

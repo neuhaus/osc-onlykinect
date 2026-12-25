@@ -73,7 +73,7 @@ With `--print`, standard output is tab-separated: a header row followed by one r
 
 ## MediaPipe Pose webcam backend (experimental)
 
-`tools/mediapipe` is a separate Python/webcam alternative to the OnlyKinect-backed C++ `oscok`. It runs MediaPipe Pose Landmarker on one camera image and sends the same VRChat OSC tracker slots. It does not use the Kinect or OnlyKinect.
+`tools/mediapipe` is a separate Python camera alternative to the OnlyKinect-backed C++ `oscok`. It runs MediaPipe Pose Landmarker on one RGB image and sends the same VRChat OSC tracker slots. The image can come from a webcam or from the Kinect V2 RGB camera.
 
 On this Mac the environment and official full model are already installed under `build-mediapipe-venv` and `build-mediapipe/models`. To recreate them elsewhere with Homebrew Python:
 
@@ -94,6 +94,16 @@ Press `q` or `Esc` to close it. To preview and send tracking to VRChat simultane
 tools/mediapipe/oscok-mediapipe-preview --target <vrchat-host-or-ip>
 ```
 
+To use the Kinect V2 instead of the webcam, add `--camera kinect`:
+
+```bash
+tools/mediapipe/oscok-mediapipe-preview --camera kinect
+tools/mediapipe/oscok-mediapipe-preview --camera kinect --target <vrchat-host-or-ip>
+tools/mediapipe/oscok-mediapipe --camera kinect --target <vrchat-host-or-ip>
+```
+
+This path loads the patched OnlyKinect library from `build-fixed/dist/onlykinect-preview` and requests `okStream_GetColorFrame` RGB images. Those frames are 512x424 and registered to depth by OnlyKinect. MediaPipe consumes only the RGB image—not Kinect depth, IR, or OnlyKinect's skeleton estimator. `--kinect-library <dylib>` overrides the library path and `--kinect-pipeline auto|cpu|metal` selects the OnlyKinect V2 depth pipeline used while capturing (`auto` picks Metal when built). After a previous run's macOS reset, allow several seconds before opening the Kinect again.
+
 To send without a window, or print TSV instead:
 
 ```bash
@@ -101,7 +111,7 @@ tools/mediapipe/oscok-mediapipe --target <vrchat-host-or-ip>
 tools/mediapipe/oscok-mediapipe --print --once
 ```
 
-It supports `--trackers`, `--yaw`, `--scale`, `--min-confidence`, `--port`, and `--once`. Additional options are `--camera <index-or-video>`, `--mirror`, `--model <path>`, `--width`, `--height`, and `--fps`. The default camera is index `0`, and the default minimum landmark visibility/presence is `0.5`.
+It supports `--trackers`, `--yaw`, `--scale`, `--min-confidence`, `--port`, and `--once`. Additional options are `--camera <index-or-video|kinect>`, `--mirror`, `--model <path>`, `--width`, `--height`, and `--fps`. The default camera is index `0`, and the default minimum landmark visibility/presence is `0.5`.
 
 MediaPipe returns RGB-derived metric world landmarks, not depth-camera frames. Only one person is tracked. Positions are expressed relative to the hip centre at a nominal `--camera-distance 2.0` metres. Chest position and foot positions are approximated from shoulders and heel/foot-index landmarks; head position uses the ear midpoint (falling back to the nose) and sends position only. As with `oscok`, rotations are inferred from joint positions, so shoulder/pelvis twist is limited by what MediaPipe estimates. On macOS, allow Camera access for the terminal application running Python.
 
