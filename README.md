@@ -12,23 +12,26 @@ You've come to the right place!
 
 ## Download and verify
 
-Download `oscok-macos-arm64.tar.gz` and `oscok-macos-arm64.tar.gz.sha256` from the repository's **Releases** page into the same directory:
+Download one release archive for your platform and Kinect model from the repository's **Releases** page, plus its matching `.sha256` file, into the same directory.
+
+- **Apple Silicon Mac:** the standard `macos-arm64` build targets Kinect V2. The separate `-kinect1` build targets Kinect V1 (*Xbox 360 Kinect*), enabling OnlyKinect's V1 backend and excluding V2. It is built and unit-tested, but has not been tested with Kinect V1 hardware.
+- **Windows x64 and Linux x86-64:** builds are marked `UNTESTED`. They are compiled by CI but have not been tested with a Kinect or VRChat.
+
+Set `ARCHIVE` to the downloaded filename and verify it. On Linux, use `sha256sum --check` instead of `shasum`:
 
 ```bash
-shasum -a 256 -c oscok-macos-arm64.tar.gz.sha256
-gh attestation verify oscok-macos-arm64.tar.gz \
+ARCHIVE="your-downloaded-archive"
+shasum -a 256 -c "$ARCHIVE.sha256"
+gh attestation verify "$ARCHIVE" \
   --repo OWNER/REPO \
   --signer-workflow OWNER/REPO/.github/workflows/release.yml
-xattr -d com.apple.quarantine oscok-macos-arm64.tar.gz 2>/dev/null || true
-tar -xzf oscok-macos-arm64.tar.gz
-./oscok-macos-arm64/oscok --help
+xattr -d com.apple.quarantine "$ARCHIVE" 2>/dev/null || true
+tar -xzf "$ARCHIVE"
 ```
 
-The archive contains `oscok` and the libraries it needs. Keep them together in the extracted directory.
+On Windows, verify the hash with `Get-FileHash -Algorithm SHA256` and extract with `Expand-Archive`. `gh attestation verify` also accepts the Windows zip.
 
-For a Kinect V1 (*Xbox 360 Kinect*), download `oscok-macos-arm64-kinect1.tar.gz` and `oscok-macos-arm64-kinect1.tar.gz.sha256` instead. It has the same layout and verification commands, with `oscok-macos-arm64-kinect1` substituted for `oscok-macos-arm64`. This arm64 macOS build enables OnlyKinect's V1 backend and excludes V2. It is built and unit-tested, but has not been tested with Kinect V1 hardware.
-
-Experimental `oscok-windows-x64-UNTESTED.zip` and `oscok-linux-x86_64-UNTESTED.tar.gz` builds may also be available on the Releases page. They are compiled by CI but have not been tested with a Kinect or VRChat.
+Each archive contains `oscok` (or `oscok.exe` on Windows) and the libraries it needs. Keep them together in the extracted directory.
 
 ## Configure VRChat
 
