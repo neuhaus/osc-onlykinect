@@ -373,7 +373,7 @@ jobs:
           $archive = 'dist\oscok-windows-x64-UNTESTED.zip'
           Compress-Archive -Path $dist -DestinationPath $archive -Force
           $hash = (Get-FileHash -Path $archive -Algorithm SHA256).Hash.ToLowerInvariant()
-          Set-Content -Path "$archive.sha256" -Value "$hash  oscok-windows-x64-UNTESTED.zip" -Encoding ascii
+          [System.IO.File]::WriteAllText("$archive.sha256", "$hash  oscok-windows-x64-UNTESTED.zip`n", [System.Text.Encoding]::ASCII)
           Get-Content "$archive.sha256"
 
       - name: Attest Windows artifact provenance
