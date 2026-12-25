@@ -20,14 +20,17 @@ Download one release archive for your platform and Kinect model from the reposit
 
 Only the Apple Silicon for Kinect V2 has been tested. Please provide feedback for the other builds in particular!
 
-For example, set `FILE` to the macOS arm64 Kinect V2 download and verify it. On Linux, use `sha256sum --check` instead of `shasum`:
+For example, download the macOS arm64 Kinect V2 archive and verify it. Set `REPO` to the repository that publishes the release, and change `FILE` to choose another asset. On Linux, use `sha256sum --check` instead of `shasum`:
 
 ```bash
+REPO=OWNER/REPO
 FILE=oscok-macos-arm64.tar.gz
+curl -fLO "https://github.com/$REPO/releases/latest/download/$FILE"
+curl -fLO "https://github.com/$REPO/releases/latest/download/$FILE.sha256"
 shasum -a 256 -c "$FILE.sha256"
 gh attestation verify "$FILE" \
-  --repo OWNER/REPO \
-  --signer-workflow OWNER/REPO/.github/workflows/release.yml
+  --repo "$REPO" \
+  --signer-workflow "$REPO/.github/workflows/release.yml"
 xattr -d com.apple.quarantine "$FILE" 2>/dev/null || true
 tar -xzf "$FILE"
 ```
