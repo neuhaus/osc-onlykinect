@@ -1,21 +1,15 @@
-# mac OSC VRChat Tracker using OnlyKinect
+# oscok - a OSC VRChat Tracker using OnlyKinect
 
 You want full body tracking in VRChat. You have:
 
-- an Apple Silicon Mac (M1 or newer)
+- an Apple Silicon Mac (M1 or newer), a Windows or a Linux PC
 - a Kinect V2 (*Xbox One Kinect Sensor*)
 - the Kinect USB adapter (*Kinect Adapter for Windows 10*)
-- a VR headset like the Quest 3 that can run VRChat
+- a VR headset or PC running VRChat on the same network as the Kinect PC
 
 You've come to the right place!
 
 `oscok` uses [OnlyKinect](https://github.com/Adixqa/OnlyKinect) to read the tracked skeleton through its public C API and sends VRChat OSC Trackers messages over UDP.
-
-## Requirements
-
-- Apple Silicon Mac. Release binaries are built for arm64 macOS.
-- Kinect V2 connected through its USB 3 adapter and power supply.
-- Standalone VRChat on the Quest 3, with the headset and Mac on the same local network.
 
 ## Download and verify
 
@@ -35,10 +29,10 @@ The archive contains `oscok` and the libraries it needs. Keep them together in t
 
 Experimental `oscok-windows-x64-UNTESTED.zip` and `oscok-linux-x86_64-UNTESTED.tar.gz` builds may also be available on the Releases page. They are compiled by CI but have not been tested with a Kinect or VRChat.
 
-## Configure VRChat on Quest 3
+## Configure VRChat
 
-1. Connect the Quest and this Mac to the same local network.
-2. On the Quest, find its Wi-Fi IP address under **Settings > Wi-Fi > connected network**.
+1. Connect the target device running VRChat and this PC to the same local network.
+2. Note the target's IP address or hostname. For a standalone headset like the Quest 3, the Wi-Fi IP address is under **Settings > Wi-Fi > connected network**.
 3. In VRChat open the Action Menu: **Options > OSC > Enabled**.
 4. Open the Quick Menu: **Settings > Tracking & IK > Allow Full Body Tracking**.
 
@@ -47,16 +41,16 @@ Experimental `oscok-windows-x64-UNTESTED.zip` and `oscok-linux-x86_64-UNTESTED.t
 From the extracted directory:
 
 ```bash
-./oscok --target <quest-ip>
+./oscok --target <target-host-or-ip>
 ```
 
-The default sends hip, both feet and the head alignment reference. UDP port 9000 is the default.
+`--target` is the IP address or hostname of the device running VRChat. The default sends hip, both feet and the head alignment reference. UDP port 9000 is the default.
 
 Add more trackers only when they improve stability:
 
 ```bash
-./oscok --target <quest-ip> --trackers hip,feet,chest
-./oscok --target <quest-ip> --trackers all
+./oscok --target <target-host-or-ip> --trackers hip,feet,chest
+./oscok --target <target-host-or-ip> --trackers all
 ```
 
 Check the generated OSC messages without sending anything over the network:
