@@ -37,6 +37,20 @@ bool NearAngle(float a, float b, float tolerance = 0.05f) {
 
 uint32_t Bit(TrackerRole role) { return 1u << static_cast<unsigned>(role); }
 
+std::vector<std::string> SplitTabs(const std::string& line) {
+    std::vector<std::string> cells;
+    std::size_t start = 0;
+    while (true) {
+        const std::size_t tab = line.find('\t', start);
+        if (tab == std::string::npos) {
+            cells.push_back(line.substr(start));
+            return cells;
+        }
+        cells.push_back(line.substr(start, tab - start));
+        start = tab + 1;
+    }
+}
+
 void SetJoint(OkSkeleton& s, OkJointType type, float x, float y, float z,
               OkTrackingState state = OK_TRACKING_TRACKED, float confidence = 0.9f) {
     OkJoint& j = s.joints[static_cast<std::size_t>(type)];
@@ -234,6 +248,54 @@ void TestValidityAndMessages() {
     for (const OscMessage& message : messages) CHECK(message.address != "/tracking/trackers/head/rotation");
 }
 
+void TestTabularPrint() {
+    gTest = "tabular print";
+    const MapperOptions options;
+    const std::vector<std::string> expectedHeader = {
+        "frame", "person", "status",
+        "hip_x", "hip_y", "hip_z", "hip_rx", "hip_ry", "hip_rz",
+        "left_foot_x", "left_foot_y", "left_foot_z", "left_foot_rx", "left_foot_ry", "left_foot_rz",
+        "right_foot_x", "right_foot_y", "right_foot_z", "right_foot_rx", "right_foot_ry", "right_foot_rz",
+        "head_x", "head_y", "head_z"
+    };
+    CHECK(SplitTabs(TabularHeader(options.rolesMask)) == expectedHeader);
+
+    const std::vector<TrackerPose> poses = MapSkeleton(StandingFacingCamera(), options);
+    const std::vector<std::string> row = SplitTabs(FormatTrackedRow(123, 7, poses, options.rolesMask));
+    CHECK(row.size() == expectedHeader.size());
+    if (row.size() == expectedHeader.size()) {
+        CHECK(row[0] == "123" && row[1] == "7" && row[2] == "tracked");
+        CHECK(row[3] == "0.0000" && row[4] == "-0.4000" && row[5] == "-2.0000");
+        CHECK(row[9] == "-0.1000" && row[10] == "-1.2700" && row[11] == "-1.9000");
+        CHECK(row[15] == "0.1000" && row[16] == "-1.2700" && row[17] == "-1.9000");
+        CHECK(row[21] == "0.0000" && row[22] == "0.5500" && row[23] == "-2.0000");
+        for (int index : {6, 7, 8, 12, 13, 14, 18, 19, 20}) CHECK(!row[static_cast<std::size_t>(index)].empty());
+    }
+
+    OkSkeleton partialSkeleton = StandingFacingCamera();
+    partialSkeleton.joints[OK_JOINT_FOOT_LEFT].state = OK_TRACKING_NOT_TRACKED;
+    const std::vector<std::string> partial = SplitTabs(FormatTrackedRow(124, 8, MapSkeleton(partialSkeleton, options), options.rolesMask));
+    CHECK(partial.size() == expectedHeader.size());
+    if (partial.size() == expectedHeader.size()) {
+        for (std::size_t index = 9; index <= 14; ++index) CHECK(partial[index].empty());
+        CHECK(partial[4] == "-0.4000" && partial[15] == "0.1000" && partial[22] == "0.5500");
+    }
+
+    const std::vector<std::string> none = SplitTabs(FormatNoPersonRow(456, options.rolesMask));
+    CHECK(none.size() == expectedHeader.size());
+    if (none.size() == expectedHeader.size()) {
+        CHECK(none[0] == "456" && none[1].empty() && none[2] == "no_person");
+        for (std::size_t index = 3; index < none.size(); ++index) CHECK(none[index].empty());
+    }
+
+    CHECK(SplitTabs(TabularHeader(kAllTrackersMask)).size() == 54);
+    const uint32_t minimalMask = Bit(TrackerRole::Hip) | kHeadMask;
+    const std::vector<std::string> minimalHeader = SplitTabs(TabularHeader(minimalMask));
+    CHECK(minimalHeader.size() == 12 && minimalHeader[9] == "head_x" && minimalHeader[11] == "head_z");
+    CHECK(SplitTabs(FormatTrackedRow(1, 0, poses, minimalMask)).size() == minimalHeader.size());
+    CHECK(SplitTabs(FormatNoPersonRow(2, minimalMask)).size() == minimalHeader.size());
+}
+
 void TestRoles() {
     gTest = "roles";
     uint32_t mask = 0;
@@ -325,6 +387,7 @@ int main() {
     TestDefaultPose();
     TestCalibrationAndLimbs();
     TestValidityAndMessages();
+    TestTabularPrint();
     TestRoles();
     TestUdpRoundTrip();
     if (gFailures != 0) {

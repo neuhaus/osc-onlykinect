@@ -5,6 +5,8 @@
 #include <cerrno>
 #include <cmath>
 #include <cstring>
+#include <iomanip>
+#include <locale>
 #include <optional>
 #include <sstream>
 
@@ -412,9 +414,9 @@ std::vector<uint8_t> EncodeOscMessage(const std::string& address, const float* a
     return out;
 }
 
-std::vector<OscMessage> BuildMessages(const OkSkeleton& skeleton, const MapperOptions& options) {
+std::vector<OscMessage> BuildMessages(const std::vector<TrackerPose>& poses) {
     std::vector<OscMessage> messages;
-    for (const TrackerPose& pose : MapSkeleton(skeleton, options)) {
+    for (const TrackerPose& pose : poses) {
         if (!pose.valid) continue;
         OscMessage position;
         position.address = TrackerAddress(pose.role, false);
@@ -431,6 +433,70 @@ std::vector<OscMessage> BuildMessages(const OkSkeleton& skeleton, const MapperOp
         messages.push_back(rotation);
     }
     return messages;
+}
+
+std::vector<OscMessage> BuildMessages(const OkSkeleton& skeleton, const MapperOptions& options) {
+    return BuildMessages(MapSkeleton(skeleton, options));
+}
+
+std::string TabularHeader(uint32_t rolesMask) {
+    const TrackerRole order[] = {TrackerRole::Hip, TrackerRole::LeftFoot, TrackerRole::RightFoot, TrackerRole::LeftKnee,
+                                 TrackerRole::RightKnee, TrackerRole::Chest, TrackerRole::LeftElbow, TrackerRole::RightElbow, TrackerRole::Head};
+    std::ostringstream out;
+    out.imbue(std::locale::classic());
+    out << "frame\tperson\tstatus";
+    for (TrackerRole role : order) {
+        if ((rolesMask & (1u << static_cast<unsigned>(role))) == 0u) continue;
+        const char* name = RoleName(role);
+        out << '\t' << name << "_x\t" << name << "_y\t" << name << "_z";
+        if (role != TrackerRole::Head) out << '\t' << name << "_rx\t" << name << "_ry\t" << name << "_rz";
+    }
+    return out.str();
+}
+
+std::string FormatTrackedRow(uint64_t frameNumber, int32_t personId, const std::vector<TrackerPose>& poses, uint32_t rolesMask) {
+    const TrackerRole order[] = {TrackerRole::Hip, TrackerRole::LeftFoot, TrackerRole::RightFoot, TrackerRole::LeftKnee,
+                                 TrackerRole::RightKnee, TrackerRole::Chest, TrackerRole::LeftElbow, TrackerRole::RightElbow, TrackerRole::Head};
+    std::ostringstream out;
+    out.imbue(std::locale::classic());
+    out << frameNumber << '\t' << personId << "\ttracked";
+    auto cleanZero = [](float value) { return std::fabs(value) < 0.00005f ? 0.0f : value; };
+    auto appendValues = [&out, &cleanZero](const TrackerPose* pose, bool rotation) {
+        if (!pose || !pose->valid) {
+            out << "\t\t\t";
+            if (rotation) out << "\t\t\t";
+            return;
+        }
+        out << std::fixed << std::setprecision(4) << '\t' << cleanZero(pose->position.x) << '\t' << cleanZero(pose->position.y) << '\t'
+            << cleanZero(pose->position.z);
+        if (rotation) out << '\t' << cleanZero(pose->rotation.x) << '\t' << cleanZero(pose->rotation.y) << '\t' << cleanZero(pose->rotation.z);
+    };
+    for (TrackerRole role : order) {
+        if ((rolesMask & (1u << static_cast<unsigned>(role))) == 0u) continue;
+        const TrackerPose* pose = nullptr;
+        for (const TrackerPose& candidate : poses) {
+            if (candidate.role == role) {
+                pose = &candidate;
+                break;
+            }
+        }
+        appendValues(pose, role != TrackerRole::Head);
+    }
+    return out.str();
+}
+
+std::string FormatNoPersonRow(uint64_t frameNumber, uint32_t rolesMask) {
+    const TrackerRole order[] = {TrackerRole::Hip, TrackerRole::LeftFoot, TrackerRole::RightFoot, TrackerRole::LeftKnee,
+                                 TrackerRole::RightKnee, TrackerRole::Chest, TrackerRole::LeftElbow, TrackerRole::RightElbow, TrackerRole::Head};
+    std::ostringstream out;
+    out.imbue(std::locale::classic());
+    out << frameNumber << "\t\tno_person";
+    for (TrackerRole role : order) {
+        if ((rolesMask & (1u << static_cast<unsigned>(role))) == 0u) continue;
+        out << "\t\t\t";
+        if (role != TrackerRole::Head) out << "\t\t\t";
+    }
+    return out.str();
 }
 
 UdpSender::~UdpSender() { Close(); }

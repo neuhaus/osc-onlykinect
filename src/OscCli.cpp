@@ -48,7 +48,7 @@ void PrintUsage(std::ostream& out) {
         "  --yaw <degrees>          Constant sender yaw (default 180)\n"
         "  --scale <factor>         Position scale (default 1.0)\n"
         "  --min-confidence <0..1>  Minimum joint confidence (default 0.05)\n"
-        "  --print                  Print outgoing OSC addresses and floats\n"
+        "  --print                  Print a tab-separated header and one row per frame\n"
         "  --once                   Exit after the first emitted frame\n"
         "  -h, --help               Show this help\n";
 }
@@ -154,11 +154,6 @@ const OkSkeleton* NearestSkeleton(const OkSkeleton* skeletons, int count) {
     return best;
 }
 
-void PrintMessage(uint64_t frameNumber, const vrchat_osc::OscMessage& message) {
-    std::cout << "frame " << frameNumber << "  " << message.address << ' '
-              << std::fixed << std::setprecision(4) << message.args[0] << ' ' << message.args[1] << ' ' << message.args[2] << '\n';
-}
-
 } // namespace
 
 int main(int argc, char** argv) {
@@ -177,13 +172,23 @@ int main(int argc, char** argv) {
     std::signal(SIGTERM, OnSignal);
     okLibrary_SetLogCallback(OnKinectLog, nullptr);
 
+    std::streambuf* const tableBuffer = options.print ? std::cout.rdbuf() : nullptr;
+    if (options.print) std::cout.rdbuf(std::cerr.rdbuf());
+    auto writeTableLine = [&](const std::string& line) {
+        if (!tableBuffer) return;
+        std::ostream table(tableBuffer);
+        table << line << '\n';
+        table.flush();
+    };
+
     if (okLibrary_GetCapabilities() == 0) {
         std::cerr << "error: this OnlyKinect library has no Kinect backend\n";
         return 1;
     }
-    std::cout << "OnlyKinect " << okLibrary_GetVersion() << " OSC Trackers -> "
+    writeTableLine(vrchat_osc::TabularHeader(options.mapper.rolesMask));
+    std::cerr << "OnlyKinect " << okLibrary_GetVersion() << " OSC Trackers -> "
               << (options.target.empty() ? std::string("print only") : options.target + ":" + std::to_string(options.port)) << '\n';
-    std::cout << "roles: " << vrchat_osc::DescribeRoles(options.mapper.rolesMask)
+    std::cerr << "roles: " << vrchat_osc::DescribeRoles(options.mapper.rolesMask)
               << "  yaw: " << options.mapper.yawDegrees << " deg  scale: " << options.mapper.scale
               << "  min-confidence: " << options.mapper.minConfidence << '\n';
 
@@ -228,7 +233,7 @@ int main(int argc, char** argv) {
 
     OkDeviceInfo info{};
     okDevice_GetInfo(device, &info);
-    std::cout << "sensor: " << (info.sensor == OK_SENSOR_KINECT_V2 ? "Kinect V2" : "Kinect V1") << "  serial: " << info.serial << '\n';
+    std::cerr << "sensor: " << (info.sensor == OK_SENSOR_KINECT_V2 ? "Kinect V2" : "Kinect V1") << "  serial: " << info.serial << '\n';
     if (okStream_CreateForDevice(device, &stream) != OK_SUCCESS) return fail(std::string("could not create stream: ") + okLibrary_GetLastError(), 1);
 
     OkTrackerConfig config;
@@ -239,9 +244,9 @@ int main(int argc, char** argv) {
     config.maxSkeletons = 1;
     if (okTracker_Create(stream, &config, &tracker) != OK_SUCCESS) return fail(std::string("could not create tracker: ") + okLibrary_GetLastError(), 1);
     if (okTracker_Start(tracker) != OK_SUCCESS) return fail(std::string("could not start tracking: ") + okLibrary_GetLastError(), 1);
-    std::cout << "Tracking started. Press Ctrl+C to stop.\n";
+    std::cerr << "Tracking started. Press Ctrl+C to stop.\n";
 
-    bool printedWaiting = false;
+    bool reportedNoPerson = false;
     int announcedPerson = -1;
     bool emittedAny = false;
     uint64_t lastFrame = 0;
@@ -271,26 +276,33 @@ int main(int argc, char** argv) {
         const OkSkeleton* chosen = NearestSkeleton(skeletons.data(), count);
 
         if (!chosen) {
-            if (!printedWaiting) {
-                std::cout << "[tracker] waiting for a person to be tracked with a skeleton in front of the Kinect...\n";
-                printedWaiting = true;
+            if (!reportedNoPerson) {
+                if (options.print) {
+                    writeTableLine(vrchat_osc::FormatNoPersonRow(lastFrame, options.mapper.rolesMask));
+                } else {
+                    std::cerr << "[tracker] waiting for a person to be tracked with a skeleton in front of the Kinect...\n";
+                }
+                reportedNoPerson = true;
             }
             announcedPerson = -1;
             okFrame_Release(frame);
             continue;
         }
-        printedWaiting = false;
+        reportedNoPerson = false;
         if (announcedPerson != chosen->personId) {
             announcedPerson = chosen->personId;
-            std::cout << "[tracker] selected person #" << announcedPerson << '\n';
+            if (!options.print) std::cerr << "[tracker] selected person #" << announcedPerson << '\n';
         }
 
-        const std::vector<vrchat_osc::OscMessage> messages = vrchat_osc::BuildMessages(*chosen, options.mapper);
+        const std::vector<vrchat_osc::TrackerPose> poses = vrchat_osc::MapSkeleton(*chosen, options.mapper);
+        if (options.print) {
+            writeTableLine(vrchat_osc::FormatTrackedRow(lastFrame, chosen->personId, poses, options.mapper.rolesMask));
+        }
+        const std::vector<vrchat_osc::OscMessage> messages = vrchat_osc::BuildMessages(poses);
         if (!messages.empty()) {
             ++selectedFrames;
             emittedAny = true;
             for (const vrchat_osc::OscMessage& message : messages) {
-                if (options.print) PrintMessage(lastFrame, message);
                 ++messagesEmitted;
                 if (sender.IsOpen()) {
                     const std::vector<uint8_t> packet = vrchat_osc::EncodeOscMessage(message);
@@ -321,7 +333,7 @@ int main(int argc, char** argv) {
     }
 
     cleanup();
-    std::cout << "Stopped. OSC messages emitted: " << messagesEmitted << ", UDP datagrams sent: " << messagesSent
+    std::cerr << "Stopped. OSC messages emitted: " << messagesEmitted << ", UDP datagrams sent: " << messagesSent
               << ", send errors: " << sendErrors << '\n';
     if (options.once && !emittedAny && !gStopRequested) {
         std::cerr << "error: tracking stopped before any OSC message could be emitted\n";

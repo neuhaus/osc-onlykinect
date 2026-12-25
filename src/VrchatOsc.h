@@ -69,7 +69,11 @@ std::vector<uint8_t> EncodeOscMessage(const std::string& address, const float* a
 inline std::vector<uint8_t> EncodeOscMessage(const OscMessage& message) {
     return EncodeOscMessage(message.address, message.args, 3);
 }
+std::vector<OscMessage> BuildMessages(const std::vector<TrackerPose>& poses);
 std::vector<OscMessage> BuildMessages(const OkSkeleton& skeleton, const MapperOptions& options);
+std::string TabularHeader(uint32_t rolesMask);
+std::string FormatTrackedRow(uint64_t frameNumber, int32_t personId, const std::vector<TrackerPose>& poses, uint32_t rolesMask);
+std::string FormatNoPersonRow(uint64_t frameNumber, uint32_t rolesMask);
 
 class UdpSender {
 public:
