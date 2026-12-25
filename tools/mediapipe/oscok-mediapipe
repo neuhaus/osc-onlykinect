@@ -1,0 +1,11 @@
+#!/bin/bash
+set -euo pipefail
+HERE="$(cd "$(dirname "$0")" && pwd)"
+ROOT="$(cd "$HERE/../.." && pwd)"
+PYTHON="${OSCOK_MEDIAPIPE_PYTHON:-$ROOT/build-mediapipe-venv/bin/python}"
+if [ ! -x "$PYTHON" ]; then
+    echo "MediaPipe environment not found at $PYTHON" >&2
+    echo "Run: $HERE/setup.sh" >&2
+    exit 1
+fi
+exec "$PYTHON" "$HERE/oscok_mediapipe.py" "$@"

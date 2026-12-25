@@ -71,6 +71,40 @@ Check the generated OSC messages without sending anything over the network:
 
 With `--print`, standard output is tab-separated: a header row followed by one row per tracked frame. The first columns are `frame`, `person` and `status`. Each selected tracker then has `x`, `y`, `z` position columns in metres; all trackers except `head` also have `rx`, `ry`, `rz` rotation columns in degrees. Values use four decimal places, and cells with no valid pose are empty. When no person is detected, `oscok` writes one row with status `no_person` and stays quiet until a person is tracked again. Diagnostics and periodic counters go to standard error, so `stdout` remains TSV.
 
+## MediaPipe Pose webcam backend (experimental)
+
+`tools/mediapipe` is a separate Python/webcam alternative to the OnlyKinect-backed C++ `oscok`. It runs MediaPipe Pose Landmarker on one camera image and sends the same VRChat OSC tracker slots. It does not use the Kinect or OnlyKinect.
+
+On this Mac the environment and official full model are already installed under `build-mediapipe-venv` and `build-mediapipe/models`. To recreate them elsewhere with Homebrew Python:
+
+```bash
+brew install python
+tools/mediapipe/setup.sh
+```
+
+Show the tracked 2D skeleton over the camera image, with estimated 3D hip, chest, and arm rotations shown in the window:
+
+```bash
+tools/mediapipe/oscok-mediapipe-preview
+```
+
+Press `q` or `Esc` to close it. To preview and send tracking to VRChat simultaneously:
+
+```bash
+tools/mediapipe/oscok-mediapipe-preview --target <vrchat-host-or-ip>
+```
+
+To send without a window, or print TSV instead:
+
+```bash
+tools/mediapipe/oscok-mediapipe --target <vrchat-host-or-ip>
+tools/mediapipe/oscok-mediapipe --print --once
+```
+
+It supports `--trackers`, `--yaw`, `--scale`, `--min-confidence`, `--port`, and `--once`. Additional options are `--camera <index-or-video>`, `--mirror`, `--model <path>`, `--width`, `--height`, and `--fps`. The default camera is index `0`, and the default minimum landmark visibility/presence is `0.5`.
+
+MediaPipe returns RGB-derived metric world landmarks, not depth-camera frames. Only one person is tracked. Positions are expressed relative to the hip centre at a nominal `--camera-distance 2.0` metres. Chest position and foot positions are approximated from shoulders and heel/foot-index landmarks; head position uses the ear midpoint (falling back to the nose) and sends position only. As with `oscok`, rotations are inferred from joint positions, so shoulder/pelvis twist is limited by what MediaPipe estimates. On macOS, allow Camera access for the terminal application running Python.
+
 ## Exit codes and restarting
 
 - `0`: normal completion (for example `--once`) or shutdown by Ctrl+C / `SIGTERM`.

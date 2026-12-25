@@ -1,0 +1,5 @@
+#!/bin/bash
+set -euo pipefail
+HERE="$(cd "$(dirname "$0")" && pwd)"
+# --preview alone is enough to run; --target can also be supplied to send OSC.
+exec "$HERE/oscok-mediapipe" --preview "$@"
