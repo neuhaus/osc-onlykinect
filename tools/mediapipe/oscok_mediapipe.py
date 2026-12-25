@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 
-VERSION = "0.2.0"
+VERSION = "0.4.0"
 MODEL_URL = (
     "https://storage.googleapis.com/mediapipe-models/pose_landmarker/"
     "pose_landmarker_full/float16/latest/pose_landmarker_full.task"
@@ -227,6 +227,7 @@ class MapperOptions:
     min_confidence: float = 0.5
     hip_height: float = 0.9
     distance: float = 0.0
+    torso_tilt: bool = False
     roles: frozenset[str] = frozenset(DEFAULT_ROLES)
 
 
@@ -268,6 +269,87 @@ def world_landmarks_to_raw(
         if confidence < min_confidence:
             continue
         raw[index] = RawJoint((x, hip_height - y, distance + z), confidence)
+    return raw
+
+
+def _sample_depth_metres(depth_mm: object, u: float, v: float, radius: int = 2) -> Optional[float]:
+    """Median valid Kinect depth in a small neighbourhood of a joint pixel."""
+    import numpy as np
+
+    height, width = depth_mm.shape[:2]
+    x = int(round(u))
+    y = int(round(v))
+    if x < 0 or x >= width or y < 0 or y >= height:
+        return None
+    patch = depth_mm[max(0, y - radius):min(height, y + radius + 1), max(0, x - radius):min(width, x + radius + 1)]
+    # Kinect reports zero for missing/invalid depth; ignore implausibly near/far samples too.
+    valid = patch[(patch >= 100) & (patch <= 10000)]
+    if valid.size == 0:
+        return None
+    return float(np.median(valid)) * 0.001
+
+
+def depth_landmarks_to_raw(
+    normalized_landmarks: Sequence[object],
+    depth_mm: object,
+    intrinsics: Tuple[float, float, float, float, int, int],
+    min_confidence: float,
+    hip_height: float,
+    distance: float,
+) -> Dict[int, RawJoint]:
+    """Fuse MediaPipe 2D landmarks with measured Kinect depth in camera space.
+
+    MediaPipe's monocular world landmarks can put hips/feet in front of or
+    behind shoulders incorrectly. Here each detected joint is back-projected
+    at its measured depth using the depth camera intrinsics. Positions are
+    returned relative to the hip centre in the same raw basis as world input.
+    """
+    fx, fy, cx, cy, width, height = intrinsics
+    if fx <= 0.0 or fy <= 0.0 or width <= 0 or height <= 0:
+        return {}
+    camera: Dict[int, Tuple[Vec3, float]] = {}
+    for index, landmark in enumerate(normalized_landmarks):
+        try:
+            nx = float(landmark.x)
+            ny = float(landmark.y)
+            visibility = float(getattr(landmark, "visibility", 1.0))
+            presence = float(getattr(landmark, "presence", 1.0))
+        except (AttributeError, TypeError, ValueError):
+            continue
+        if not all(math.isfinite(value) for value in (nx, ny, visibility, presence)):
+            continue
+        confidence = max(0.0, min(1.0, min(visibility, presence)))
+        if confidence < min_confidence or not (-0.05 <= nx <= 1.05 and -0.05 <= ny <= 1.05):
+            continue
+        # MediaPipe normalizes relative to the color image size (512x424,
+        # registered to the depth frame by OnlyKinect).
+        u = nx * width
+        v = ny * height
+        z = _sample_depth_metres(depth_mm, u, v)
+        if z is None:
+            continue
+        x_camera = (u - cx) * z / fx
+        y_camera_down = (v - cy) * z / fy
+        camera[index] = ((x_camera, y_camera_down, z), confidence)
+
+    left_hip = camera.get(LEFT_HIP)
+    right_hip = camera.get(RIGHT_HIP)
+    if left_hip is None or right_hip is None:
+        return {}
+    hip_camera = mul(add(left_hip[0], right_hip[0]), 0.5)
+    if not finite(hip_camera):
+        return {}
+    raw: Dict[int, RawJoint] = {}
+    for index, (point, confidence) in camera.items():
+        relative = sub(point, hip_camera)
+        # Camera: +x image right, +y down, +z farther from sensor.
+        # Raw: +x person's left/image right, +y up, +z away from sensor.
+        position = (
+            relative[0],
+            hip_height - relative[1],
+            distance + relative[2],
+        )
+        raw[index] = RawJoint(position, confidence)
     return raw
 
 
@@ -421,7 +503,13 @@ class Mapper:
         base = self._world("spine_base")
         if base is None or not self.has_torso:
             return self._invalid("hip")
-        return self._make("hip", base, euler_from_frame(self.torso))
+        rotation = euler_from_frame(self.torso)
+        if not self.options.torso_tilt:
+            # Monocular shoulder/hip depth changes with arm pose and biases
+            # pitch by roughly 10-15 degrees when standing upright. A yaw-only
+            # pelvis keeps VRChat IK from tilting the avatar forward.
+            rotation = Euler(0.0, rotation.y, 0.0)
+        return self._make("hip", base, rotation)
 
     def foot(self, role: str, foot_name: str, ankle_name: str) -> TrackerPose:
         foot = self._world(foot_name)
@@ -474,7 +562,10 @@ class Mapper:
         frame = frame_from_up_and_right(up, right_hint, self._torso_forward())
         if frame is None:
             return self._invalid("chest")
-        return self._make("chest", position, euler_from_frame(frame))
+        rotation = euler_from_frame(frame)
+        if not self.options.torso_tilt:
+            rotation = Euler(0.0, rotation.y, 0.0)
+        return self._make("chest", position, rotation)
 
     def elbow(
         self, role: str, shoulder_name: str, elbow_name: str, wrist_name: str
@@ -558,6 +649,27 @@ def map_pose(
     if not world_landmarks:
         return []
     raw = world_landmarks_to_raw(world_landmarks, options.min_confidence, options.hip_height, options.distance)
+    return map_raw_joints(build_skeleton_joints(raw), options)
+
+
+def map_pose_with_depth(
+    world_landmarks: Optional[Sequence[object]],
+    normalized_landmarks: Optional[Sequence[object]],
+    depth_mm: Optional[object],
+    intrinsics: Optional[Tuple[float, float, float, float, int, int]],
+    options: MapperOptions,
+) -> List[TrackerPose]:
+    """Prefer depth-measured joint positions, falling back per joint to MediaPipe world."""
+    if not world_landmarks and not normalized_landmarks:
+        return []
+    raw = world_landmarks_to_raw(world_landmarks or [], options.min_confidence, options.hip_height, options.distance)
+    if normalized_landmarks is not None and depth_mm is not None and intrinsics is not None:
+        # Valid measured depths override estimated monocular depths. Joints
+        # with invalid/occluded depth retain the MediaPipe world fallback.
+        raw.update(depth_landmarks_to_raw(
+            normalized_landmarks, depth_mm, intrinsics,
+            options.min_confidence, options.hip_height, options.distance,
+        ))
     return map_raw_joints(build_skeleton_joints(raw), options)
 
 
@@ -720,8 +832,16 @@ class OnlyKinectColorSource:
                 ("sensor", int32), ("frameNumber", uint64),
             ]
 
+        class OkIntrinsics(ctypes.Structure):
+            _fields_ = [
+                ("fx", ctypes.c_float), ("fy", ctypes.c_float),
+                ("cx", ctypes.c_float), ("cy", ctypes.c_float),
+                ("width", int32), ("height", int32),
+            ]
+
         self.OkDeviceInfo = OkDeviceInfo
         self.OkFrameInfo = OkFrameInfo
+        self.OkIntrinsics = OkIntrinsics
         self._set_signature("okLibrary_GetVersion", ctypes.c_char_p, [])
         self._set_signature("okLibrary_GetCapabilities", ctypes.c_uint, [])
         self._set_signature("okLibrary_GetLastError", ctypes.c_char_p, [])
@@ -743,12 +863,19 @@ class OnlyKinectColorSource:
             "okStream_GetColorFrame", ctypes.c_int,
             [pointer, ctypes.c_int, ctypes.POINTER(ctypes.c_uint8), ctypes.c_int, ctypes.POINTER(OkFrameInfo)],
         )
+        self._set_signature("okStream_GetIntrinsics", ctypes.c_int, [pointer, ctypes.POINTER(OkIntrinsics)])
+        self._set_signature(
+            "okStream_GetDepthFrame", ctypes.c_int,
+            [pointer, ctypes.POINTER(ctypes.c_uint16), ctypes.c_int, ctypes.POINTER(OkFrameInfo)],
+        )
 
         self.devices = pointer()
         self.device = pointer()
         self.stream = pointer()
         self.last_count = 0
         self.serial = ""
+        self.last_depth: Optional[object] = None
+        self.intrinsics: Optional[Tuple[float, float, float, float, int, int]] = None
         try:
             self._check("okDeviceList_Create", self.lib.okDeviceList_Create(ctypes.byref(self.devices)))
             detected = self.lib.okDeviceList_Detect(self.devices)
@@ -807,6 +934,27 @@ class OnlyKinectColorSource:
             return None
         return np.frombuffer(bytes(buffer), dtype=np.uint8).reshape(int(info.height), int(info.width), 3)
 
+    def _read_depth(self) -> Optional[object]:
+        import numpy as np
+
+        info = self.OkFrameInfo()
+        result = self.lib.okStream_GetDepthFrame(self.stream, None, 0, self.ctypes.byref(info))
+        if result != -6 or info.width <= 0 or info.height <= 0:
+            return None
+        pixels = int(info.width) * int(info.height)
+        buffer = (self.ctypes.c_uint16 * pixels)()
+        result = self.lib.okStream_GetDepthFrame(self.stream, buffer, pixels, self.ctypes.byref(info))
+        if result != 0:
+            return None
+        return np.frombuffer(bytes(buffer), dtype=np.uint16).reshape(int(info.height), int(info.width)).copy()
+
+    def _read_intrinsics(self) -> Optional[Tuple[float, float, float, float, int, int]]:
+        k = self.OkIntrinsics()
+        result = self.lib.okStream_GetIntrinsics(self.stream, self.ctypes.byref(k))
+        if result != 0 or k.width <= 0 or k.height <= 0 or k.fx <= 0.0 or k.fy <= 0.0:
+            return None
+        return (float(k.fx), float(k.fy), float(k.cx), float(k.cy), int(k.width), int(k.height))
+
     def read_rgb(self) -> Optional[object]:
         deadline = time.monotonic() + 2.0
         while time.monotonic() < deadline:
@@ -814,6 +962,9 @@ class OnlyKinectColorSource:
                 self.last_count = int(self.lib.okStream_GetFrameCount(self.stream))
                 rgb = self._read_color()
                 if rgb is not None:
+                    self.last_depth = self._read_depth()
+                    if self.last_depth is not None and self.intrinsics is None:
+                        self.intrinsics = self._read_intrinsics()
                     return rgb
                 continue
             if self.lib.okStream_IsStreaming(self.stream) != 1:
@@ -868,6 +1019,8 @@ class MediaPipeCamera:
         self.mirror = mirror
         self.capture = None
         self.kinect_source: Optional[OnlyKinectColorSource] = None
+        self.last_depth: Optional[object] = None
+        self.last_intrinsics: Optional[Tuple[float, float, float, float, int, int]] = None
         if camera.lower() in ("kinect", "onlykinect", "kinect2", "kinectv2"):
             if not kinect_library:
                 raise RuntimeError("--kinect-library is required for --camera kinect")
@@ -918,6 +1071,11 @@ class MediaPipeCamera:
             rgb = self.kinect_source.read_rgb()
             if rgb is None:
                 return False, None
+            depth = self.kinect_source.last_depth
+            if depth is not None and self.mirror:
+                depth = depth[:, ::-1]
+            self.last_depth = depth
+            self.last_intrinsics = self.kinect_source.intrinsics
             if self.mirror:
                 rgb = self.cv2.flip(rgb, 1)
             bgr = self.cv2.cvtColor(rgb, self.cv2.COLOR_RGB2BGR)
@@ -930,6 +1088,8 @@ class MediaPipeCamera:
                 bgr = self.cv2.flip(bgr, 1)
             self.last_bgr = bgr
             rgb = self.cv2.cvtColor(bgr, self.cv2.COLOR_BGR2RGB)
+            self.last_depth = None
+            self.last_intrinsics = None
         image = self.mp.Image(image_format=self.mp.ImageFormat.SRGB, data=rgb)
         timestamp = int(time.monotonic() * 1000.0)
         if timestamp <= self.last_timestamp_ms:
@@ -1155,6 +1315,14 @@ def build_parser() -> argparse.ArgumentParser:
         help="patched libonlykinect dylib used with --camera kinect",
     )
     parser.add_argument("--kinect-pipeline", choices=("auto", "cpu", "metal"), default="auto", help="OnlyKinect depth pipeline used to capture aligned RGB (default auto)")
+    parser.add_argument(
+        "--depth-correction", choices=("auto", "off"), default="auto",
+        help="use measured Kinect depth for joint positions when available; 'off' uses MediaPipe world-depth estimates (default auto)",
+    )
+    parser.add_argument(
+        "--torso-tilt", action="store_true",
+        help="send estimated hip/chest pitch and roll; off by default because monocular depth makes them unreliable",
+    )
     parser.add_argument("--width", type=int, default=640, help="requested camera width (default 640)")
     parser.add_argument("--height", type=int, default=480, help="requested camera height (default 480)")
     parser.add_argument("--fps", type=int, default=30, help="requested camera frame rate (default 30)")
@@ -1195,6 +1363,7 @@ def validate_args(args: argparse.Namespace, parser: argparse.ArgumentParser) -> 
         min_confidence=args.min_confidence,
         hip_height=args.hip_height,
         distance=args.camera_distance,
+        torso_tilt=args.torso_tilt,
         roles=roles,
     )
 
@@ -1264,6 +1433,7 @@ def run(argv: Optional[Sequence[str]] = None, camera_factory=None) -> int:
         all_role_options = replace(options, roles=frozenset(ROLE_ORDER))
         frame_number = 0
         reported_no_person = False
+        depth_reported = False
         while not stop_requested:
             try:
                 frame_ok, landmarks = camera.read_world_landmarks()
@@ -1274,7 +1444,16 @@ def run(argv: Optional[Sequence[str]] = None, camera_factory=None) -> int:
                 print("error: camera stopped delivering frames", file=sys.stderr)
                 return 1
             frame_number += 1
-            all_poses = map_pose(landmarks, all_role_options) if landmarks else []
+            depth = getattr(camera, "last_depth", None) if args.depth_correction == "auto" else None
+            intrinsics = getattr(camera, "last_intrinsics", None)
+            normalized = getattr(camera, "last_normalized", None)
+            if depth is not None and intrinsics is not None and normalized:
+                all_poses = map_pose_with_depth(landmarks, normalized, depth, intrinsics, all_role_options)
+                if not depth_reported:
+                    depth_reported = True
+                    print("[depth] using measured Kinect depth for joint positions", file=sys.stderr)
+            else:
+                all_poses = map_pose(landmarks, all_role_options) if landmarks else []
             poses = [pose for pose in all_poses if pose.role in options.roles]
             if preview is not None:
                 try:

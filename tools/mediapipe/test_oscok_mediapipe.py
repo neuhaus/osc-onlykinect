@@ -101,6 +101,21 @@ class MappingTests(unittest.TestCase):
         self.assertTrue(near(poses["chest"].rotation.y, 30.0))
         self.assertTrue(near(poses["head"].rotation.y, 30.0))
 
+    def test_torso_tilt_is_removed_unless_requested(self) -> None:
+        # The raised-arm pose has shoulders closer to the camera than hips.
+        landmarks = standing_world()
+        for index in (om.LEFT_SHOULDER, om.RIGHT_SHOULDER, om.LEFT_ELBOW, om.RIGHT_ELBOW, om.LEFT_WRIST, om.RIGHT_WRIST):
+            landmarks[index].z = -0.12
+        stabilised = self.poses(landmarks)
+        self.assertEqual(stabilised["hip"].rotation.x, 0.0)
+        self.assertEqual(stabilised["hip"].rotation.z, 0.0)
+        self.assertEqual(stabilised["chest"].rotation.x, 0.0)
+        self.assertEqual(stabilised["chest"].rotation.z, 0.0)
+        tilted = self.poses(landmarks, torso_tilt=True)
+        self.assertGreater(abs(tilted["hip"].rotation.x), 5.0)
+        self.assertGreater(abs(tilted["chest"].rotation.x), 5.0)
+        self.assertAlmostEqual(tilted["hip"].rotation.y, stabilised["hip"].rotation.y, places=3)
+
     def test_scale_applies_to_positions_not_angles(self) -> None:
         normal = self.poses(standing_world(), distance=1.0)
         scaled = self.poses(standing_world(), distance=1.0, scale=2.0)
@@ -157,6 +172,63 @@ class MappingTests(unittest.TestCase):
         self.assertTrue(all(len(row.split("\t")) == 54 for row in rows))
         selected = om.MapperOptions().roles
         self.assertTrue(all(len(row.split("\t")) == 24 for row in (om.tabular_header(selected), om.format_no_person_row(1, selected))))
+
+
+class DepthFusionTests(unittest.TestCase):
+    INTRINSICS = (365.0, 365.0, 255.5, 211.5, 512, 424)
+
+    def project(self, actual: list[Landmark]) -> tuple[list[Landmark], object]:
+        import numpy as np
+
+        fx, fy, cx, cy, width, height = self.INTRINSICS
+        depth = np.zeros((height, width), dtype=np.uint16)
+        normalized = [Landmark(visibility=0.0, presence=0.0) for _ in range(33)]
+        hip_depth = 2.0 + 0.5 * (actual[om.LEFT_HIP].z + actual[om.RIGHT_HIP].z)
+        for index, landmark in enumerate(actual):
+            if landmark.visibility == 0.0:
+                continue
+            z = hip_depth + landmark.z
+            nx = (fx * landmark.x / z + cx) / width
+            ny = (fy * landmark.y / z + cy) / height
+            normalized[index] = Landmark(nx, ny, 0.0, landmark.visibility, landmark.presence)
+            u, v = int(round(nx * width)), int(round(ny * height))
+            depth[max(0, v - 2):v + 3, max(0, u - 2):u + 3] = int(round(z * 1000.0))
+        return normalized, depth
+
+    def test_measured_depth_corrects_flat_monocular_estimates(self) -> None:
+        estimated = standing_world()
+        for landmark in estimated:
+            landmark.z = 0.0
+        actual = standing_world()
+        actual[om.LEFT_ELBOW].z = -0.20
+        actual[om.LEFT_WRIST].z = -0.35
+        actual[om.LEFT_KNEE].z = -0.10
+        normalized, depth = self.project(actual)
+        options = om.MapperOptions(roles=frozenset(om.ROLE_ORDER))
+        estimated_poses = {pose.role: pose for pose in om.map_pose(estimated, options)}
+        self.assertAlmostEqual(estimated_poses["left_elbow"].position[2], 0.0, places=3)
+        fused = om.map_pose_with_depth(estimated, normalized, depth, self.INTRINSICS, options)
+        poses = {pose.role: pose for pose in fused}
+        self.assertTrue(all(pose.valid for pose in fused))
+        self.assertAlmostEqual(poses["hip"].position[2], 0.0, places=3)
+        self.assertAlmostEqual(poses["left_elbow"].position[2], 0.20, delta=0.008)
+        self.assertAlmostEqual(poses["left_knee"].position[2], 0.10, delta=0.008)
+        self.assertAlmostEqual(poses["left_elbow"].position[1], 0.9 + 0.24, delta=0.008)
+        self.assertGreater(poses["left_elbow"].position[2], poses["left_knee"].position[2])
+
+    def test_invalid_depth_falls_back_to_mediapipe_world(self) -> None:
+        import numpy as np
+
+        estimated = standing_world()
+        for landmark in estimated:
+            landmark.z = 0.0
+        normalized, _depth = self.project(standing_world())
+        empty_depth = np.zeros((424, 512), dtype=np.uint16)
+        options = om.MapperOptions(roles=frozenset(om.ROLE_ORDER))
+        poses = {pose.role: pose for pose in om.map_pose_with_depth(estimated, normalized, empty_depth, self.INTRINSICS, options)}
+        self.assertTrue(all(pose.valid for pose in poses.values()))
+        self.assertAlmostEqual(poses["left_elbow"].position[2], 0.0, places=3)
+        self.assertAlmostEqual(poses["hip"].position[1], 0.9, places=3)
 
 
 class OscTransportTests(unittest.TestCase):
