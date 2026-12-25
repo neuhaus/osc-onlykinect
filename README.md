@@ -25,3 +25,18 @@ The build produces `build/oscok` and the `osc_tests` unit suite. Set `-DONLYKINE
 ## Use
 
 See [VRCHAT_OSC.md](VRCHAT_OSC.md) for Quest/VRChat configuration, sender commands, calibration and tuning.
+
+## Releases
+
+Publishing a GitHub release runs the **Release** workflow on an Apple Silicon runner. It builds against pinned OnlyKinect Metal support, tests `oscok`, and attaches `oscok-macos-arm64.tar.gz`, its SHA-256 file and a signed build-provenance attestation. Running the workflow manually uploads the archive as a workflow artifact without attaching it to a release.
+
+After downloading the archive and checksum into the same directory:
+
+```bash
+shasum -a 256 -c oscok-macos-arm64.tar.gz.sha256
+gh attestation verify oscok-macos-arm64.tar.gz \
+  --repo OWNER/REPO \
+  --signer-workflow OWNER/REPO/.github/workflows/release.yml
+```
+
+The attestation identifies the repository, tagged commit and workflow that built the archive. It is build provenance, not a guarantee that another macOS or Homebrew version will reproduce the same bytes.

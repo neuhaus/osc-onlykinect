@@ -1,0 +1,91 @@
+name: Release
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+
+jobs:
+  macos-arm64:
+    runs-on: macos-26
+    steps:
+      - name: Check out osc-onlykinect
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Check out OnlyKinect Metal support
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: neuhaus/OnlyKinect
+          ref: c9a8074aaf19dad9a2cb9b78751d1f17d5ab45ee
+          path: onlykinect-src
+
+      - name: Install Metal libfreenect2
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALL_CLEANUP: "1"
+        run: brew install hbmartin/tap/libfreenect2-metal
+
+      - name: Build and install OnlyKinect
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = "arm64"
+          FREENECT2="$(brew --prefix libfreenect2-metal)"
+          grep -q '^#define LIBFREENECT2_WITH_METAL_SUPPORT' "$FREENECT2/include/libfreenect2/config.h"
+          cmake -S onlykinect-src -B onlykinect-build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DLIBFREENECT2_ROOT="$FREENECT2" \
+            -DONLYKINECT_ENABLE_V1=OFF \
+            -DONLYKINECT_BUILD_TEST_APP=OFF \
+            -DONLYKINECT_BUILD_STATIC=OFF
+          cmake --build onlykinect-build --target onlykinect --parallel
+          cmake --install onlykinect-build --prefix "$RUNNER_TEMP/onlykinect-prefix"
+
+      - name: Build and test oscok
+        run: |
+          set -euo pipefail
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DONLYKINECT_PREFIX="$RUNNER_TEMP/onlykinect-prefix"
+          cmake --build build --parallel
+          ctest --test-dir build --output-on-failure
+
+      - name: Package release
+        run: |
+          set -euo pipefail
+          chmod +x scripts/package-macos.sh
+          ./scripts/package-macos.sh build/oscok dist/oscok-macos-arm64
+          ./dist/oscok-macos-arm64/oscok --help
+          tar -C dist -czf dist/oscok-macos-arm64.tar.gz oscok-macos-arm64
+          (cd dist && shasum -a 256 oscok-macos-arm64.tar.gz > oscok-macos-arm64.tar.gz.sha256)
+          cat dist/oscok-macos-arm64.tar.gz.sha256
+
+      - name: Attest release provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/oscok-macos-arm64.tar.gz
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: oscok-macos-arm64
+          path: |
+            dist/oscok-macos-arm64.tar.gz
+            dist/oscok-macos-arm64.tar.gz.sha256
+          if-no-files-found: error
+
+      - name: Attach to GitHub release
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: >
+          gh release upload "$TAG"
+          dist/oscok-macos-arm64.tar.gz
+          dist/oscok-macos-arm64.tar.gz.sha256
+          --clobber
+          --repo "$GITHUB_REPOSITORY"
