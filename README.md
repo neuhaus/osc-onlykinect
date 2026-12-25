@@ -98,6 +98,8 @@ done
 
 Tuning: `--scale 0.9` adjusts proportions, `--yaw 180` is the default for facing the Kinect, and `--min-confidence` suppresses uncertain joints. Run `./oscok --help` for all options.
 
+Rotations are estimated from Kinect joint positions; OnlyKinect does not provide body-tracker orientations. Torso yaw prefers the hip line and falls back to the shoulder line when the hips are foreshortened or low-confidence; chest yaw does the reverse. Near-straight elbows ignore tiny forearm bends that would otherwise make the upper-arm rotation jump. Twisting the pelvis independently while the hip line points along the camera's depth axis, and twist around a straight upper arm, are not observable by this method. A reliable part rotation still requires the relevant side of the body to be visible to the Kinect.
+
 OSC Trackers drive only the local player's avatar. `oscok` does not send avatar parameters or input commands.
 
 ## Building from source

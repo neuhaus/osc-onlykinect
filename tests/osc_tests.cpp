@@ -203,6 +203,59 @@ void TestCalibrationAndLimbs() {
     CHECK(knee.valid && Near(knee.position, {-0.10f, -0.40f, -1.55f}) && Near(knee.rotation.x, -90.0f));
 }
 
+void TestOrientationRobustness() {
+    gTest = "orientation robustness";
+    const MapperOptions options;
+
+    // A clearly visible lateral hip line still supplies the pelvis yaw.
+    OkSkeleton turnedHips = StandingFacingCamera();
+    SetJoint(turnedHips, OK_JOINT_HIP_LEFT, 0.0866f, -0.40f, -0.05f);
+    SetJoint(turnedHips, OK_JOINT_HIP_RIGHT, -0.0866f, -0.40f, 0.05f);
+    const TrackerPose hipTurned = PoseFor(MapSkeleton(turnedHips, options), TrackerRole::Hip);
+    CHECK(hipTurned.valid && NearAngle(hipTurned.rotation.y, 30.0f, 0.2f));
+
+    // Foreshortening can leave the hip line almost entirely in noisy depth.
+    // The reliable shoulder line should keep the torso orientation stable.
+    OkSkeleton noisyHips = StandingFacingCamera();
+    SetJoint(noisyHips, OK_JOINT_HIP_LEFT, 0.001f, -0.40f, 2.000f);
+    SetJoint(noisyHips, OK_JOINT_HIP_RIGHT, -0.001f, -0.40f, 1.990f);
+    const TrackerPose hipFallback = PoseFor(MapSkeleton(noisyHips, options), TrackerRole::Hip);
+    CHECK(hipFallback.valid && NearAngle(hipFallback.rotation.y, 0.0f, 0.5f));
+
+    // Low confidence in the hip joints should not outweigh a clean shoulder line.
+    OkSkeleton uncertainHips = turnedHips;
+    SetJoint(uncertainHips, OK_JOINT_HIP_LEFT, 0.0866f, -0.40f, -0.05f, OK_TRACKING_TRACKED, 0.10f);
+    SetJoint(uncertainHips, OK_JOINT_HIP_RIGHT, -0.0866f, -0.40f, 0.05f, OK_TRACKING_TRACKED, 0.10f);
+    const TrackerPose hipIgnored = PoseFor(MapSkeleton(uncertainHips, options), TrackerRole::Hip);
+    CHECK(hipIgnored.valid && NearAngle(hipIgnored.rotation.y, 0.0f, 0.5f));
+
+    // Chest yaw should fall back to the hips when the shoulder line is foreshortened.
+    MapperOptions withChest = options;
+    withChest.rolesMask |= Bit(TrackerRole::Chest);
+    OkSkeleton noisyShoulders = StandingFacingCamera();
+    SetJoint(noisyShoulders, OK_JOINT_SHOULDER_LEFT, 0.001f, 0.15f, 2.000f);
+    SetJoint(noisyShoulders, OK_JOINT_SHOULDER_RIGHT, -0.001f, 0.15f, 1.990f);
+    const std::vector<TrackerPose> chestPoses = MapSkeleton(noisyShoulders, withChest);
+    const TrackerPose chestFallback = PoseFor(chestPoses, TrackerRole::Chest);
+    CHECK(chestFallback.valid && NearAngle(chestFallback.rotation.y, 0.0f, 0.5f));
+    CHECK(NearAngle(PoseFor(chestPoses, TrackerRole::Hip).rotation.y, 0.0f, 0.5f));
+
+    // A one-degree lateral bend in an otherwise straight arm is noise, not a
+    // roll hint. It must not swing the upper-arm rotation by tens of degrees.
+    MapperOptions all;
+    all.rolesMask = kAllTrackersMask;
+    OkSkeleton nearlyStraight = StandingFacingCamera();
+    SetJoint(nearlyStraight, OK_JOINT_WRIST_LEFT, 0.205f, -0.60f, 2.00f);
+    const TrackerPose straightElbow = PoseFor(MapSkeleton(nearlyStraight, all), TrackerRole::LeftElbow);
+    CHECK(straightElbow.valid && NearAngle(straightElbow.rotation.y, 0.0f, 0.2f));
+
+    // A real elbow bend still determines upper-arm orientation.
+    OkSkeleton bent = StandingFacingCamera();
+    SetJoint(bent, OK_JOINT_WRIST_LEFT, 0.50f, -0.30f, 2.00f);
+    const TrackerPose bentElbow = PoseFor(MapSkeleton(bent, all), TrackerRole::LeftElbow);
+    CHECK(bentElbow.valid && NearAngle(bentElbow.rotation.y, -90.0f, 0.2f));
+}
+
 void TestValidityAndMessages() {
     gTest = "validity and messages";
     OkSkeleton skeleton = StandingFacingCamera();
@@ -386,6 +439,7 @@ int main() {
     TestAddresses();
     TestDefaultPose();
     TestCalibrationAndLimbs();
+    TestOrientationRobustness();
     TestValidityAndMessages();
     TestTabularPrint();
     TestRoles();

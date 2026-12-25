@@ -25,6 +25,13 @@ namespace {
 
 constexpr float kPi = 3.14159265358979323846f;
 constexpr float kRadToDeg = 180.0f / kPi;
+// Paired left/right joints give a usable lateral axis only while their
+// separation has enough of the camera's high-resolution horizontal component.
+// Near-zero confidence is already rejected by the joint usability filter.
+constexpr float kMinLateralScore = 0.30f;
+// Ignore tiny forearm bends when estimating upper-arm roll. Their direction is
+// dominated by joint noise and creates large, sudden rotation changes.
+constexpr float kMinForearmBend = 0.15f;
 
 Vec3 Add(Vec3 a, Vec3 b) { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
 Vec3 Sub(Vec3 a, Vec3 b) { return {a.x - b.x, a.y - b.y, a.z - b.z}; }
@@ -48,6 +55,20 @@ struct Frame {
     Vec3 y{0.0f, 1.0f, 0.0f};
     Vec3 z{0.0f, 0.0f, 1.0f};
 };
+
+struct LateralHint {
+    Vec3 direction;
+    float score = 0.0f;
+};
+
+std::optional<LateralHint> SelectLateral(const std::optional<LateralHint>& preferred,
+                                         const std::optional<LateralHint>& fallback) {
+    if (preferred && preferred->score >= kMinLateralScore) return preferred;
+    if (fallback && fallback->score >= kMinLateralScore) return fallback;
+    if (preferred && fallback) return preferred->score >= fallback->score ? preferred : fallback;
+    if (preferred) return preferred;
+    return fallback;
+}
 
 bool FrameFromUpAndRight(Vec3 upValue, Vec3 rightHint, Vec3 forwardHint, Frame& out) {
     Vec3 up;
@@ -142,6 +163,26 @@ struct Mapper {
         return World(type);
     }
 
+    std::optional<LateralHint> LateralBetween(OkJointType rightJoint, OkJointType leftJoint) const {
+        if (!Usable(JointOf(skeleton, rightJoint), options) || !Usable(JointOf(skeleton, leftJoint), options)) {
+            return std::nullopt;
+        }
+        const OkJoint& rightRaw = JointOf(skeleton, rightJoint);
+        const OkJoint& leftRaw = JointOf(skeleton, leftJoint);
+        const float dx = rightRaw.x - leftRaw.x;
+        const float dy = rightRaw.y - leftRaw.y;
+        const float dz = rightRaw.z - leftRaw.z;
+        const float lengthSquared = dx * dx + dy * dy + dz * dz;
+        if (!(lengthSquared > 1e-12f) || !std::isfinite(lengthSquared)) return std::nullopt;
+
+        Vec3 direction;
+        if (!Normalize(Sub(World(rightJoint), World(leftJoint)), direction)) return std::nullopt;
+        const float reliability = std::fabs(dx) / std::sqrt(lengthSquared);
+        const float confidence = std::sqrt(std::clamp(rightRaw.confidence, 0.0f, 1.0f) *
+                                           std::clamp(leftRaw.confidence, 0.0f, 1.0f));
+        return LateralHint{direction, reliability * confidence};
+    }
+
     void BuildTorso() {
         const auto base = TryWorld(OK_JOINT_SPINE_BASE);
         const auto shoulder = TryWorld(OK_JOINT_SPINE_SHOULDER);
@@ -151,16 +192,10 @@ struct Mapper {
         if (shoulder) up = Sub(*shoulder, *base);
         else if (middle) up = Sub(*middle, *base);
 
-        Vec3 rightHint{1.0f, 0.0f, 0.0f};
-        const auto hipRight = TryWorld(OK_JOINT_HIP_RIGHT);
-        const auto hipLeft = TryWorld(OK_JOINT_HIP_LEFT);
-        if (hipRight && hipLeft) {
-            rightHint = Sub(*hipRight, *hipLeft);
-        } else {
-            const auto shoulderRight = TryWorld(OK_JOINT_SHOULDER_RIGHT);
-            const auto shoulderLeft = TryWorld(OK_JOINT_SHOULDER_LEFT);
-            if (shoulderRight && shoulderLeft) rightHint = Sub(*shoulderRight, *shoulderLeft);
-        }
+        const auto hips = LateralBetween(OK_JOINT_HIP_RIGHT, OK_JOINT_HIP_LEFT);
+        const auto shoulders = LateralBetween(OK_JOINT_SHOULDER_RIGHT, OK_JOINT_SHOULDER_LEFT);
+        const auto lateral = SelectLateral(hips, shoulders);
+        const Vec3 rightHint = lateral ? lateral->direction : Vec3{1.0f, 0.0f, 0.0f};
         hasTorso = FrameFromUpAndRight(up, rightHint, {0.0f, 0.0f, 1.0f}, torso);
     }
 
@@ -234,10 +269,10 @@ struct Mapper {
         if (!middle || !upper) return pose;
         const Vec3 position = Add(*middle, Mul(Sub(*upper, *middle), 0.65f));
         const Vec3 up = Sub(*upper, *middle);
-        Vec3 rightHint = TorsoRight();
-        const auto shoulderRight = TryWorld(OK_JOINT_SHOULDER_RIGHT);
-        const auto shoulderLeft = TryWorld(OK_JOINT_SHOULDER_LEFT);
-        if (shoulderRight && shoulderLeft) rightHint = Sub(*shoulderRight, *shoulderLeft);
+        const auto shoulders = LateralBetween(OK_JOINT_SHOULDER_RIGHT, OK_JOINT_SHOULDER_LEFT);
+        const auto hips = LateralBetween(OK_JOINT_HIP_RIGHT, OK_JOINT_HIP_LEFT);
+        const auto lateral = SelectLateral(shoulders, hips);
+        const Vec3 rightHint = lateral ? lateral->direction : TorsoRight();
         Frame frame;
         if (!FrameFromUpAndRight(up, rightHint, TorsoForward(), frame)) return pose;
         return Make(TrackerRole::Chest, position, EulerFromFrame(frame));
@@ -257,8 +292,10 @@ struct Mapper {
         bool haveForearm = false;
         if (const auto wrist = TryWorld(wristJoint)) {
             Vec3 forearm = Sub(*wrist, *elbow);
+            const float forearmLengthSquared = LengthSquared(forearm);
             forearm = Sub(forearm, Mul(upUnit, Dot(forearm, upUnit)));
-            if (LengthSquared(forearm) > 1e-6f) {
+            if (forearmLengthSquared > 1e-12f &&
+                LengthSquared(forearm) > forearmLengthSquared * kMinForearmBend * kMinForearmBend) {
                 forwardHint = forearm;
                 haveForearm = true;
             }
