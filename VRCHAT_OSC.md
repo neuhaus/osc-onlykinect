@@ -1,6 +1,6 @@
 # VRChat OSC Trackers
 
-`onlykinect_osc` sends OnlyKinect's skeleton to VRChat as OSC Trackers over UDP. It drives the local avatar only.
+`oscok` sends OnlyKinect's skeleton to VRChat as OSC Trackers over UDP. It drives the local avatar only.
 
 ## Build
 
@@ -24,7 +24,7 @@ On Apple Silicon, use the OnlyKinect Metal branch with `hbmartin/tap/libfreenect
 ## Run
 
 ```bash
-./build/onlykinect_osc --target <quest-ip>
+./build/oscok --target <quest-ip>
 ```
 
 The default sends hip, both feet and the head alignment reference. UDP port 9000 is the default.
@@ -32,11 +32,11 @@ The default sends hip, both feet and the head alignment reference. UDP port 9000
 Start with fewer trackers if the avatar is unstable; add more only when they improve it:
 
 ```bash
-./build/onlykinect_osc --target <quest-ip> --trackers hip,feet,chest
-./build/onlykinect_osc --target <quest-ip> --trackers all
+./build/oscok --target <quest-ip> --trackers hip,feet,chest
+./build/oscok --target <quest-ip> --trackers all
 ```
 
-Check OSC output without sending: `./build/onlykinect_osc --print --once`.
+Check OSC output without sending: `./build/oscok --print --once`.
 
 ## Calibrate
 
@@ -44,6 +44,6 @@ Check OSC output without sending: `./build/onlykinect_osc --print --once`.
 2. In VRChat open **Calibrate FBT**, align with your avatar in a T-pose and press both triggers.
 3. If trackers are offset or facing backwards, use **Auto-Center OSC Trackers** under **Settings > Tracking & IK**.
 
-Tuning: `--scale 0.9` adjusts proportions; `--yaw 180` is the default for facing the Kinect; `--min-confidence` suppresses uncertain joints. Run `./build/onlykinect_osc --help` for all options.
+Tuning: `--scale 0.9` adjusts proportions; `--yaw 180` is the default for facing the Kinect; `--min-confidence` suppresses uncertain joints. Run `./build/oscok --help` for all options.
 
 VRChat's OSC Trackers input is limited to the local player's eight tracker slots plus optional head alignment data. This sender does not send avatar parameters or input commands.

@@ -20,7 +20,7 @@ ctest --test-dir build --output-on-failure
 
 `ONLYKINECT_PREFIX` must contain `include/OnlyKinect.h` and `lib/libonlykinect` (or the platform equivalent). `ONLYKINECT_INCLUDE_DIR` and `ONLYKINECT_LIBRARY` can be set directly instead.
 
-The build produces `build/onlykinect_osc` and the `osc_tests` unit suite. Set `-DONLYKINECT_OSC_BUILD_TESTS=OFF` to skip tests.
+The build produces `build/oscok` and the `osc_tests` unit suite. Set `-DONLYKINECT_OSC_BUILD_TESTS=OFF` to skip tests.
 
 ## Use
 

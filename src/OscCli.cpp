@@ -35,10 +35,10 @@ struct Options {
 
 void PrintUsage(std::ostream& out) {
     out <<
-        "onlykinect_osc " << okLibrary_GetVersion() << " - send OnlyKinect skeleton data to VRChat as OSC Trackers\n\n"
+        "oscok " << okLibrary_GetVersion() << " - send OnlyKinect skeleton data to VRChat as OSC Trackers\n\n"
         "Usage:\n"
-        "  onlykinect_osc --target <quest-ip> [options]\n"
-        "  onlykinect_osc --print [options]\n\n"
+        "  oscok --target <quest-ip> [options]\n"
+        "  oscok --print [options]\n\n"
         "Options:\n"
         "  --target <ip|host>       Quest running VRChat (required to send)\n"
         "  --port <n>               UDP port (default 9000)\n"
