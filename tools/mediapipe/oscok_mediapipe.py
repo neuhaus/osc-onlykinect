@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 
-VERSION = "0.5.1"
+VERSION = "0.5.2"
 MODEL_URL = (
     "https://storage.googleapis.com/mediapipe-models/pose_landmarker/"
     "pose_landmarker_full/float16/latest/pose_landmarker_full.task"
@@ -229,6 +229,7 @@ class MapperOptions:
     distance: float = 0.0
     torso_tilt: bool = False
     invert_depth: bool = False
+    hip_z_offset: float = 0.0
     roles: frozenset[str] = frozenset(DEFAULT_ROLES)
 
 
@@ -645,6 +646,14 @@ def map_raw_joints(joints: Dict[str, RawJoint], options: MapperOptions) -> List[
         # Optional for receivers that expect the opposite forward/back Z
         # direction from MediaPipe's camera-relative world landmarks.
         poses = [replace(pose, position=(pose.position[0], pose.position[1], -pose.position[2])) for pose in poses]
+    if options.hip_z_offset != 0.0:
+        # Fine-tuning in transmitted OSC coordinates: shift only the hip
+        # position along depth, leaving every other tracker untouched.
+        poses = [
+            replace(pose, position=(pose.position[0], pose.position[1], pose.position[2] + options.hip_z_offset))
+            if pose.role == "hip" and pose.valid else pose
+            for pose in poses
+        ]
     return poses
 
 
@@ -1330,6 +1339,10 @@ def build_parser() -> argparse.ArgumentParser:
         "--invert-depth", action="store_true",
         help="invert transmitted Z positions for receivers that expect the opposite forward/back direction",
     )
+    parser.add_argument(
+        "--hip-z-offset", type=float, default=0.0, metavar="METERS",
+        help="add this depth offset to the transmitted hip position only; positive shifts toward +Z, negative toward -Z (default 0.0)",
+    )
     parser.add_argument("--width", type=int, default=640, help="requested camera width (default 640)")
     parser.add_argument("--height", type=int, default=480, help="requested camera height (default 480)")
     parser.add_argument("--fps", type=int, default=30, help="requested camera frame rate (default 30)")
@@ -1358,6 +1371,8 @@ def validate_args(args: argparse.Namespace, parser: argparse.ArgumentParser) -> 
         parser.error("--hip-height must be a finite number")
     if not math.isfinite(args.camera_distance):
         parser.error("--camera-distance must be a finite number")
+    if not math.isfinite(args.hip_z_offset):
+        parser.error("--hip-z-offset must be a finite number")
     if args.width < 0 or args.height < 0 or args.fps < 0:
         parser.error("--width, --height, and --fps must not be negative")
     try:
@@ -1372,6 +1387,7 @@ def validate_args(args: argparse.Namespace, parser: argparse.ArgumentParser) -> 
         distance=args.camera_distance,
         torso_tilt=args.torso_tilt,
         invert_depth=args.invert_depth,
+        hip_z_offset=args.hip_z_offset,
         roles=roles,
     )
 

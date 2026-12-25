@@ -144,6 +144,18 @@ class MappingTests(unittest.TestCase):
         self.assertGreater(default["left_elbow"].position[2], 0.0)
         self.assertLess(inverted["left_elbow"].position[2], 0.0)
 
+    def test_hip_z_offset_moves_only_the_transmitted_hip(self) -> None:
+        baseline = self.poses(standing_world())
+        shifted = self.poses(standing_world(), hip_z_offset=-0.08)
+        self.assertAlmostEqual(shifted["hip"].position[2], baseline["hip"].position[2] - 0.08, places=5)
+        for role in ("chest", "head", "left_foot", "right_foot", "left_knee", "right_knee", "left_elbow", "right_elbow"):
+            self.assertEqual(shifted[role].position, baseline[role].position)
+            self.assertEqual(shifted[role].rotation, baseline[role].rotation)
+        # The offset is defined in transmitted coordinates even when optional inversion is enabled.
+        inverted = self.poses(standing_world(), invert_depth=True, hip_z_offset=-0.08)
+        self.assertAlmostEqual(inverted["hip"].position[2], -0.08, places=5)
+        self.assertAlmostEqual(inverted["hip"].rotation.y, baseline["hip"].rotation.y)
+
     def test_low_confidence_hip_joint_is_rejected(self) -> None:
         landmarks = standing_world()
         landmarks[om.LEFT_HIP].visibility = 0.2
