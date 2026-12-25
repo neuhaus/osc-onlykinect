@@ -1,6 +1,6 @@
 # oscok - a OSC VRChat Tracker using OnlyKinect
 
-You want full body tracking in VRChat. You have:
+You want full body tracking in [VRChat using OSC](https://docs.vrchat.com/docs/osc-overview). You have:
 
 - an Apple Silicon Mac (M1 or newer), a Windows or a Linux PC
 - a Kinect V2 (*Xbox One Kinect Sensor*) with its USB adapter and power supply, or a Kinect V1 (*Xbox 360 Kinect*) with its power/USB adapter
