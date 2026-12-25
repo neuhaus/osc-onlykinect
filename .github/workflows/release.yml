@@ -90,6 +90,105 @@ jobs:
           --clobber
           --repo "$GITHUB_REPOSITORY"
 
+  macos-arm64-kinect1:
+    runs-on: macos-26
+    steps:
+      - name: Check out osc-onlykinect
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Check out OnlyKinect
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: neuhaus/OnlyKinect
+          ref: c9a8074aaf19dad9a2cb9b78751d1f17d5ab45ee
+          path: onlykinect-src
+
+      - name: Check out libfreenect
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: OpenKinect/libfreenect
+          ref: 09a1f098040d00e6070c18174904547ec31d2774
+          path: libfreenect-src
+
+      - name: Install libusb
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALL_CLEANUP: "1"
+        run: brew install libusb
+
+      - name: Build and install libfreenect
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = "arm64"
+          cmake -S libfreenect-src -B libfreenect-build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/libfreenect-prefix" \
+            -DCMAKE_PREFIX_PATH="$(brew --prefix libusb)" \
+            -DBUILD_EXAMPLES=OFF \
+            -DBUILD_FAKENECT=OFF \
+            -DBUILD_C_SYNC=OFF \
+            -DBUILD_CPP=OFF
+          cmake --build libfreenect-build --parallel
+          cmake --install libfreenect-build
+
+      - name: Build and install OnlyKinect for Kinect V1
+        run: |
+          set -euo pipefail
+          cmake -S onlykinect-src -B onlykinect-build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DLIBFREENECT_ROOT="$RUNNER_TEMP/libfreenect-prefix" \
+            -DONLYKINECT_ENABLE_V1=ON \
+            -DONLYKINECT_ENABLE_V2=OFF \
+            -DONLYKINECT_BUILD_TEST_APP=OFF \
+            -DONLYKINECT_BUILD_STATIC=OFF
+          cmake --build onlykinect-build --target onlykinect --parallel
+          cmake --install onlykinect-build --prefix "$RUNNER_TEMP/onlykinect-prefix"
+
+      - name: Build and test oscok
+        run: |
+          set -euo pipefail
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DONLYKINECT_PREFIX="$RUNNER_TEMP/onlykinect-prefix"
+          cmake --build build --parallel
+          ctest --test-dir build --output-on-failure
+
+      - name: Package Kinect V1 release
+        run: |
+          set -euo pipefail
+          chmod +x scripts/package-macos.sh
+          ./scripts/package-macos.sh build/oscok dist/oscok-macos-arm64-kinect1
+          ./dist/oscok-macos-arm64-kinect1/oscok --help
+          tar -C dist -czf dist/oscok-macos-arm64-kinect1.tar.gz oscok-macos-arm64-kinect1
+          (cd dist && shasum -a 256 oscok-macos-arm64-kinect1.tar.gz > oscok-macos-arm64-kinect1.tar.gz.sha256)
+          cat dist/oscok-macos-arm64-kinect1.tar.gz.sha256
+
+      - name: Attest Kinect V1 artifact provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/oscok-macos-arm64-kinect1.tar.gz
+
+      - name: Upload Kinect V1 artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: oscok-macos-arm64-kinect1
+          path: |
+            dist/oscok-macos-arm64-kinect1.tar.gz
+            dist/oscok-macos-arm64-kinect1.tar.gz.sha256
+          if-no-files-found: error
+
+      - name: Attach Kinect V1 binary to GitHub release
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: >
+          gh release upload "$TAG"
+          dist/oscok-macos-arm64-kinect1.tar.gz
+          dist/oscok-macos-arm64-kinect1.tar.gz.sha256
+          --clobber
+          --repo "$GITHUB_REPOSITORY"
+
   linux-x86_64-untested:
     runs-on: ubuntu-24.04
     timeout-minutes: 90

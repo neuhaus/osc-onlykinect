@@ -3,8 +3,7 @@
 You want full body tracking in VRChat. You have:
 
 - an Apple Silicon Mac (M1 or newer), a Windows or a Linux PC
-- a Kinect V2 (*Xbox One Kinect Sensor*)
-- the Kinect USB adapter (*Kinect Adapter for Windows 10*)
+- a Kinect V2 (*Xbox One Kinect Sensor*) with its USB adapter and power supply, or a Kinect V1 (*Xbox 360 Kinect*) with its power/USB adapter
 - a VR headset or PC running VRChat on the same network as the Kinect PC
 
 You've come to the right place!
@@ -26,6 +25,8 @@ tar -xzf oscok-macos-arm64.tar.gz
 ```
 
 The archive contains `oscok` and the libraries it needs. Keep them together in the extracted directory.
+
+For a Kinect V1 (*Xbox 360 Kinect*), download `oscok-macos-arm64-kinect1.tar.gz` and `oscok-macos-arm64-kinect1.tar.gz.sha256` instead. It has the same layout and verification commands, with `oscok-macos-arm64-kinect1` substituted for `oscok-macos-arm64`. This arm64 macOS build enables OnlyKinect's V1 backend and excludes V2. It is built and unit-tested, but has not been tested with Kinect V1 hardware.
 
 Experimental `oscok-windows-x64-UNTESTED.zip` and `oscok-linux-x86_64-UNTESTED.tar.gz` builds may also be available on the Releases page. They are compiled by CI but have not been tested with a Kinect or VRChat.
 
