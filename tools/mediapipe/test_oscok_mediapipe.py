@@ -122,7 +122,7 @@ class MappingTests(unittest.TestCase):
         self.assertAlmostEqual(scaled["hip"].position[2], 2.0 * normal["hip"].position[2], places=4)
         self.assertTrue(near(scaled["hip"].rotation.y, normal["hip"].rotation.y))
 
-    def test_forward_joints_are_negative_z_in_vrchat(self) -> None:
+    def test_forward_joints_have_larger_z_than_hips(self) -> None:
         landmarks = standing_world()
         # Closer to the camera means more negative MediaPipe world z.
         landmarks[om.LEFT_ELBOW].z = -0.20
@@ -130,20 +130,19 @@ class MappingTests(unittest.TestCase):
         landmarks[om.LEFT_KNEE].z = -0.10
         poses = self.poses(landmarks)
         hip_z = poses["hip"].position[2]
-        # VRChat's visual forward axis is negative Z in OSC tracker positions.
-        self.assertLess(poses["left_elbow"].position[2], hip_z)
-        self.assertLess(poses["left_knee"].position[2], hip_z)
-        # An arm hanging in front of a bent knee is more negative Z than the knee.
-        self.assertLess(poses["left_elbow"].position[2], poses["left_knee"].position[2])
+        self.assertGreater(poses["left_elbow"].position[2], hip_z)
+        self.assertGreater(poses["left_knee"].position[2], hip_z)
+        # An arm hanging in front of a bent knee stays in front in tracker coordinates.
+        self.assertGreater(poses["left_elbow"].position[2], poses["left_knee"].position[2])
 
-    def test_depth_inversion_can_be_disabled(self) -> None:
+    def test_depth_inversion_is_optional(self) -> None:
         landmarks = standing_world()
         landmarks[om.LEFT_ELBOW].z = -0.20
-        inverted = self.poses(landmarks)
-        raw = self.poses(landmarks, invert_depth=False)
-        self.assertAlmostEqual(inverted["left_elbow"].position[2], -raw["left_elbow"].position[2], places=4)
+        default = self.poses(landmarks)
+        inverted = self.poses(landmarks, invert_depth=True)
+        self.assertAlmostEqual(inverted["left_elbow"].position[2], -default["left_elbow"].position[2], places=4)
+        self.assertGreater(default["left_elbow"].position[2], 0.0)
         self.assertLess(inverted["left_elbow"].position[2], 0.0)
-        self.assertGreater(raw["left_elbow"].position[2], 0.0)
 
     def test_low_confidence_hip_joint_is_rejected(self) -> None:
         landmarks = standing_world()
@@ -221,10 +220,10 @@ class DepthFusionTests(unittest.TestCase):
         poses = {pose.role: pose for pose in fused}
         self.assertTrue(all(pose.valid for pose in fused))
         self.assertAlmostEqual(poses["hip"].position[2], 0.0, places=3)
-        self.assertAlmostEqual(poses["left_elbow"].position[2], -0.20, delta=0.008)
-        self.assertAlmostEqual(poses["left_knee"].position[2], -0.10, delta=0.008)
+        self.assertAlmostEqual(poses["left_elbow"].position[2], 0.20, delta=0.008)
+        self.assertAlmostEqual(poses["left_knee"].position[2], 0.10, delta=0.008)
         self.assertAlmostEqual(poses["left_elbow"].position[1], 0.9 + 0.24, delta=0.008)
-        self.assertLess(poses["left_elbow"].position[2], poses["left_knee"].position[2])
+        self.assertGreater(poses["left_elbow"].position[2], poses["left_knee"].position[2])
 
     def test_invalid_depth_falls_back_to_mediapipe_world(self) -> None:
         import numpy as np

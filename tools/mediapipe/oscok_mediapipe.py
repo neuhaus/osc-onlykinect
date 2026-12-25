@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 
-VERSION = "0.5.0"
+VERSION = "0.5.1"
 MODEL_URL = (
     "https://storage.googleapis.com/mediapipe-models/pose_landmarker/"
     "pose_landmarker_full/float16/latest/pose_landmarker_full.task"
@@ -228,7 +228,7 @@ class MapperOptions:
     hip_height: float = 0.9
     distance: float = 0.0
     torso_tilt: bool = False
-    invert_depth: bool = True
+    invert_depth: bool = False
     roles: frozenset[str] = frozenset(DEFAULT_ROLES)
 
 
@@ -642,9 +642,8 @@ def map_raw_joints(joints: Dict[str, RawJoint], options: MapperOptions) -> List[
     if "head" in selected:
         poses.append(mapper.head())
     if options.invert_depth:
-        # VRChat OSC tracker space has the opposite visual forward/back Z
-        # direction from MediaPipe's camera-relative world landmarks. Flip
-        # only transmitted positions; rotation frames were computed above.
+        # Optional for receivers that expect the opposite forward/back Z
+        # direction from MediaPipe's camera-relative world landmarks.
         poses = [replace(pose, position=(pose.position[0], pose.position[1], -pose.position[2])) for pose in poses]
     return poses
 
@@ -1328,8 +1327,8 @@ def build_parser() -> argparse.ArgumentParser:
         help="send estimated hip/chest pitch and roll; off by default because monocular depth makes them unreliable",
     )
     parser.add_argument(
-        "--no-invert-depth", dest="invert_depth", action="store_false",
-        help="do not invert the Z position axis sent to VRChat (inversion is on by default)",
+        "--invert-depth", action="store_true",
+        help="invert transmitted Z positions for receivers that expect the opposite forward/back direction",
     )
     parser.add_argument("--width", type=int, default=640, help="requested camera width (default 640)")
     parser.add_argument("--height", type=int, default=480, help="requested camera height (default 480)")
